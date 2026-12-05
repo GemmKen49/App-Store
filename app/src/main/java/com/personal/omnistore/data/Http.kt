@@ -7,6 +7,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -37,12 +38,52 @@ class Http {
     }
 
     suspend fun text(url: String, headers: Map<String, String> = emptyMap()): String = withContext(Dispatchers.IO) {
-        execute(request(url, headers).build()).use { response ->
-            val source = requireNotNull(response.body).source()
-            // Guards against loading a large binary into memory by mistake.
-            if (source.request(MAX_TEXT_BYTES + 1)) throw IOException("Response is too large")
-            source.buffer.readUtf8()
+        execute(request(url, headers).build()).use(::readLimited)
+    }
+
+    data class Reply(
+        val code: Int,
+        val body: String,
+        val etag: String?,
+        val retryAfter: String?,
+        val rateRemaining: String?,
+        val rateReset: String?,
+    )
+
+    /** Like [text] but returns error and "not modified" replies instead of throwing. */
+    suspend fun reply(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        form: Map<String, String>? = null,
+    ): Reply = withContext(Dispatchers.IO) {
+        val builder = request(url, headers)
+        if (form != null) {
+            val body = FormBody.Builder()
+            form.forEach { (name, value) -> body.add(name, value) }
+            builder.post(body.build())
         }
+        client.newCall(builder.build()).execute().use { response ->
+            Reply(
+                code = response.code,
+                body = readLimited(response),
+                etag = response.header("ETag"),
+                retryAfter = response.header("Retry-After"),
+                rateRemaining = response.header("X-RateLimit-Remaining"),
+                rateReset = response.header("X-RateLimit-Reset"),
+            )
+        }
+    }
+
+    /** The address reached after following redirects. */
+    suspend fun finalUrl(url: String): String = withContext(Dispatchers.IO) {
+        execute(request(url, emptyMap()).head().build()).use { it.request.url.toString() }
+    }
+
+    private fun readLimited(response: Response): String {
+        val source = requireNotNull(response.body).source()
+        // Guards against loading a large binary into memory by mistake.
+        if (source.request(MAX_TEXT_BYTES + 1)) throw IOException("Response is too large")
+        return source.buffer.readUtf8()
     }
 
     data class Head(val contentType: String, val fingerprint: String)

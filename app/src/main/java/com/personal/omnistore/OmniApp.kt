@@ -9,7 +9,9 @@ import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.data.AppSource
 import com.personal.omnistore.data.DirectSource
 import com.personal.omnistore.data.FdroidSource
+import com.personal.omnistore.data.GitHubAuth
 import com.personal.omnistore.data.GitHubSource
+import com.personal.omnistore.data.GoogleAuth
 import com.personal.omnistore.data.Http
 import com.personal.omnistore.data.PlaySource
 import com.personal.omnistore.data.RepoStore
@@ -45,7 +47,9 @@ class AppContainer(context: Context) {
     val installed = InstalledApps(context)
     private val installer = ApkInstaller(context)
 
-    val github = GitHubSource(http, secrets, abis)
+    val github = GitHubSource(http, secrets, File(context.cacheDir, "github"), abis)
+    val githubAuth = GitHubAuth(http)
+    val googleAuth = GoogleAuth()
     val fdroid = FdroidSource(http, repos, File(context.filesDir, "fdroid"), abis, Build.VERSION.SDK_INT)
     val play = PlaySource(http, secrets)
     private val direct = DirectSource(http, abis)

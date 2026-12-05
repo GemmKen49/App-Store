@@ -3,6 +3,8 @@ package com.personal.omnistore.ui
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,7 +25,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -41,7 +45,7 @@ fun SettingsTab(viewModel: MainViewModel) {
         HorizontalDivider()
         PlayAccount(viewModel)
         HorizontalDivider()
-        GitHubToken(viewModel)
+        GitHubAccount(viewModel)
         HorizontalDivider()
         Repositories(viewModel)
     }
@@ -85,9 +89,16 @@ private fun PlayAccount(viewModel: MainViewModel) {
     val account by viewModel.playAccount.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val progress = busy[MainViewModel.PLAY]
+    val context = LocalContext.current
     var email by rememberSaveable { mutableStateOf("") }
     // Deliberately not saveable: the token should not end up in saved instance state.
     var token by remember { mutableStateOf("") }
+    var manual by rememberSaveable { mutableStateOf(false) }
+    val googleLogin = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val address = result.data?.getStringExtra(GoogleLoginActivity.EXTRA_EMAIL)
+        val oauth = result.data?.getStringExtra(GoogleLoginActivity.EXTRA_TOKEN)
+        if (address != null && oauth != null) viewModel.signInWithGoogle(address, oauth)
+    }
 
     Heading("Google Play account")
     Text("Use a spare account only. Unofficial access can get an account suspended.")
@@ -97,24 +108,70 @@ private fun PlayAccount(viewModel: MainViewModel) {
         Button(onClick = viewModel::signOutPlay, enabled = progress == null) { Text("Sign out") }
     } else {
         Field(email, { email = it }, "Spare account email")
-        Field(token, { token = it }, "AAS token (aas_et/…)", secret = true)
         Button(
-            onClick = { viewModel.signInPlay(email, token) },
-            enabled = progress == null && email.isNotBlank() && token.isNotBlank(),
-        ) { Text(progress ?: "Sign in") }
+            onClick = { googleLogin.launch(GoogleLoginActivity.intent(context, email.trim())) },
+            enabled = progress == null && email.contains('@'),
+        ) { Text(progress ?: "Sign in with Google") }
+        TextButton(onClick = { manual = !manual }) {
+            Text(if (manual) "Hide manual sign-in" else "Use an AAS token instead")
+        }
+        if (manual) {
+            Field(token, { token = it }, "AAS token (aas_et/…)", secret = true)
+            Button(
+                onClick = { viewModel.signInPlay(email, token) },
+                enabled = progress == null && email.isNotBlank() && token.isNotBlank(),
+            ) { Text("Sign in with token") }
+        }
     }
 }
 
 @Composable
-private fun GitHubToken(viewModel: MainViewModel) {
+private fun GitHubAccount(viewModel: MainViewModel) {
+    val signedIn by viewModel.githubSignedIn.collectAsStateWithLifecycle()
+    val code by viewModel.githubCode.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    var clientId by rememberSaveable { mutableStateOf(viewModel.githubClientId) }
     var token by remember { mutableStateOf("") }
-    Heading("GitHub token (optional)")
-    Text("Raises the rate limit. A token with no extra permissions is enough. Save an empty field to remove it.")
-    Field(token, { token = it }, "Token", secret = true)
-    Button(onClick = {
-        viewModel.saveGitHubToken(token)
-        token = ""
-    }) { Text("Save") }
+
+    fun open(url: String) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+    }
+
+    Heading("GitHub account")
+    val waiting = code
+    if (signedIn) {
+        Text("Signed in. The hourly request limit is much higher.")
+        Button(onClick = { viewModel.saveGitHubToken("") }) { Text("Sign out") }
+    } else if (waiting != null) {
+        Text("Enter this code on GitHub, approve, then come back here:")
+        Text(waiting.userCode, style = MaterialTheme.typography.headlineMedium)
+        Button(onClick = {
+            clipboard.setText(AnnotatedString(waiting.userCode))
+            open(waiting.verificationUrl)
+        }) { Text("Copy code and open GitHub") }
+        TextButton(onClick = viewModel::cancelGitHubSignIn) { Text("Cancel") }
+    } else {
+        Text("Signing in avoids most rate limits.")
+        Text("Option 1: sign in with a code. Create a GitHub OAuth app once with Device Flow enabled, then paste its client ID.")
+        TextButton(onClick = { open("https://github.com/settings/applications/new") }) { Text("Create OAuth app") }
+        Field(clientId, { clientId = it }, "Client ID")
+        Button(onClick = { viewModel.startGitHubSignIn(clientId) }, enabled = clientId.isNotBlank()) {
+            Text("Sign in with GitHub")
+        }
+        Text("Option 2: create a token with no boxes ticked and paste it.")
+        TextButton(onClick = { open("https://github.com/settings/tokens/new?description=OmniStore") }) {
+            Text("Create token")
+        }
+        Field(token, { token = it }, "Token", secret = true)
+        Button(
+            onClick = {
+                viewModel.saveGitHubToken(token)
+                token = ""
+            },
+            enabled = token.isNotBlank(),
+        ) { Text("Save token") }
+    }
 }
 
 @Composable

@@ -1,35 +1,136 @@
 package com.personal.omnistore.data
 
+import com.google.gson.Gson
 import com.personal.omnistore.core.AppRef
+import com.personal.omnistore.core.GitHubLimits
 import com.personal.omnistore.core.GitHubParser
+import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.SearchResult
+import java.io.File
+import java.io.IOException
+import java.net.URLDecoder
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
+/**
+ * GitHub releases. To stay within the rate limit, replies are cached and revalidated with ETags.
+ * When the API refuses anyway, update checks and installs fall back to the public release pages.
+ */
 class GitHubSource(
     private val http: Http,
     private val secrets: SecureStore,
+    private val directory: File,
     private val abis: List<String>,
 ) : AppSource {
-    private fun headers(): Map<String, String> = buildMap {
+    private data class Cached(val etag: String?, val body: String, val fetchedAt: Long)
+
+    private class RateLimited(val retryAt: Long, val stale: String?) : IOException(
+        "GitHub rate limit reached. Try again in ${minutesUntil(retryAt)} min, or sign in to GitHub in Settings.",
+    )
+
+    private val gson = Gson()
+
+    /** Separate limits apply to search and to everything else. */
+    @Volatile private var searchBlockedUntil = 0L
+    @Volatile private var coreBlockedUntil = 0L
+
+    fun resetLimits() {
+        searchBlockedUntil = 0L
+        coreBlockedUntil = 0L
+    }
+
+    private fun headers(etag: String?): Map<String, String> = buildMap {
         put("Accept", "application/vnd.github+json")
         secrets.get(TOKEN)?.let { put("Authorization", "Bearer $it") }
+        etag?.let { put("If-None-Match", it) }
+    }
+
+    private suspend fun api(url: String, isSearch: Boolean): String {
+        val file = File(directory, Hashes.sha256(url.toByteArray()) + ".json")
+        val cached = withContext(Dispatchers.IO) {
+            runCatching { gson.fromJson(file.readText(), Cached::class.java) }.getOrNull()
+        }
+        val now = System.currentTimeMillis()
+        if (cached != null && now - cached.fetchedAt in 0 until FRESH_MS) return cached.body
+
+        val blockedUntil = if (isSearch) searchBlockedUntil else coreBlockedUntil
+        if (now < blockedUntil) throw RateLimited(blockedUntil, cached?.body)
+
+        val reply = http.reply(url, headers(cached?.etag))
+        if (reply.code == 304 && cached != null) {
+            save(file, cached.copy(fetchedAt = now))
+            return cached.body
+        }
+        if (reply.code in 200..299) {
+            save(file, Cached(reply.etag, reply.body, now))
+            return reply.body
+        }
+        val retryAt = GitHubLimits.retryAt(
+            reply.code, reply.retryAfter, reply.rateRemaining, reply.rateReset, reply.body, now,
+        )
+        if (retryAt != null) {
+            if (isSearch) searchBlockedUntil = retryAt else coreBlockedUntil = retryAt
+            throw RateLimited(retryAt, cached?.body)
+        }
+        if (reply.code == 401) throw IOException("GitHub rejected the saved sign-in. Sign in again in Settings.")
+        throw IOException("HTTP ${reply.code} from GitHub")
+    }
+
+    private suspend fun save(file: File, value: Cached) = withContext(Dispatchers.IO) {
+        runCatching {
+            directory.mkdirs()
+            file.writeText(gson.toJson(value))
+        }
+        Unit
     }
 
     override suspend fun search(query: String): List<SearchResult> {
         val encoded = URLEncoder.encode("$query android in:name,description", "UTF-8")
-        val json = http.text("$API/search/repositories?q=$encoded&per_page=25", headers())
+        val json = try {
+            api("$API/search/repositories?q=$encoded&per_page=25", isSearch = true)
+        } catch (limit: RateLimited) {
+            limit.stale ?: throw limit
+        }
         return GitHubParser.searchResults(json)
     }
 
     override suspend fun latest(ref: AppRef): Release {
-        val json = http.text("$API/repos/${ref.id}/releases?per_page=15", headers())
+        val json = try {
+            api("$API/repos/${ref.id}/releases?per_page=15", isSearch = false)
+        } catch (limit: RateLimited) {
+            fromWeb(ref)?.let { return it }
+            limit.stale ?: throw limit
+        }
         return GitHubParser.latestRelease(json, abis, ref.filter)
             ?: error("No stable release with a compatible APK in ${ref.id}")
+    }
+
+    private suspend fun fromWeb(ref: AppRef): Release? = try {
+        val tag = GitHubParser.tagFromUrl(http.finalUrl("$WEB/${ref.id}/releases/latest"))
+        if (tag == null) {
+            null
+        } else {
+            val html = http.text("$WEB/${ref.id}/releases/expanded_assets/$tag")
+            // "+" is literal in a path, so protect it from form decoding.
+            val name = URLDecoder.decode(tag.replace("+", "%2B"), "UTF-8")
+            GitHubParser.webRelease(ref.id, name, html, abis, ref.filter)
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
     }
 
     companion object {
         const val TOKEN = "github.token"
         private const val API = "https://api.github.com"
+        private const val WEB = "https://github.com"
+        private const val FRESH_MS = 5 * 60 * 1000L
+
+        private fun minutesUntil(time: Long): Long =
+            ((time - System.currentTimeMillis()).coerceAtLeast(0) + 59_999) / 60_000
     }
 }

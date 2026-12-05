@@ -34,25 +34,29 @@ If the push step is refused, set **Settings → Actions → General → Workflow
 ## Using the app
 
 - **Install permission:** Settings → Allow installs. Android asks you to confirm each install.
-- **Google Play:** sign in with a spare account's email and AAS token (below).
-  Never use your main account. Only free apps, or apps that account already has, can download.
+- **Google Play:** enter a spare account's email, tap "Sign in with Google", sign in on Google's
+  page and tap "I agree". No Google services are needed. Never use your main account.
+  Only free apps, or apps that account already has, can download.
 - **Google Play search** reads the public Play website, then looks up names with your account.
 - **F-Droid:** indexes are signature checked and cached for six hours. Sync forces a check.
-- **GitHub:** the newest stable release with a suitable APK is used. A token is optional.
+- **GitHub:** the newest stable release with a suitable APK is used. Replies are cached for five
+  minutes. When rate limited, installs and update checks read the public release page instead
+  (without GitHub's file checksum). Signing in raises the limit.
 - **Links:** paste a direct APK link or a page listing APKs. Use the filter to choose a file.
 - **Apps you already had installed** from GitHub or a link: use "Link an installed app".
 
-## Getting an AAS token
+## GitHub sign-in
 
-This needs a computer (or Termux) and the open-source tool
-[apkeep](https://docs.rs/crate/apkeep/1.0.0/source/USAGE-google-play.md):
+Either create a token at <https://github.com/settings/tokens/new> with no scopes and paste it, or
+use a code: create an OAuth app at <https://github.com/settings/applications/new> (any name;
+use your repository's address for both URLs), tick **Enable Device Flow**, and paste the
+client ID into OmniStore. No client secret is needed.
 
-1. Open <https://accounts.google.com/EmbeddedSetup> with the browser's developer tools on the
-   Network tab. Sign in with the spare account and accept the terms.
-2. In the last request to `accounts.google.com`, copy the `oauth_token` cookie
-   (starts with `oauth2_4/`). It works only once.
-3. Run `apkeep -e 'spare@gmail.com' --oauth-token 'oauth2_4/...'`.
-4. Paste the printed token (starts with `aas_et/`) into OmniStore.
+## Manual Google token (backup)
+
+If the in-app page is blocked, an AAS token can be made on a computer with
+[apkeep](https://docs.rs/crate/apkeep/1.0.0/source/USAGE-google-play.md) and pasted under
+"Use an AAS token instead".
 
 ## Limits
 

@@ -22,6 +22,18 @@ object GitHubParser {
         return null
     }
 
+    /** The tag from a ".../releases/tag/<tag>" address, still URL encoded. */
+    fun tagFromUrl(url: String): String? =
+        url.substringAfter("/releases/tag/", "").substringBefore('?').takeIf { it.isNotEmpty() }
+
+    /** Reads the asset list from GitHub's web page, used when the API is rate limited. */
+    fun webRelease(repo: String, tag: String, html: String, deviceAbis: List<String>, filter: String?): Release? {
+        val links = Links.apkLinks(html, "https://github.com/")
+            .filter { it.startsWith("https://github.com/$repo/releases/download/", ignoreCase = true) }
+        val url = ApkSelector.select(links, deviceAbis, filter, Links::fileName) ?: return null
+        return Release(versionName = tag, marker = tag, files = listOf(RemoteFile(Links.fileName(url), url)))
+    }
+
     fun searchResults(json: String): List<SearchResult> =
         JsonParser.parseString(json).asJsonObject.array("items")?.mapNotNull { element ->
             val repo = element.asJsonObject

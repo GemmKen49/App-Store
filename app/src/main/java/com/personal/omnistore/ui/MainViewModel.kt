@@ -13,6 +13,7 @@ import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.core.UpdateStatus
 import com.personal.omnistore.core.Versions
 import com.personal.omnistore.data.FdroidRepo
+import com.personal.omnistore.data.GitHubAuth
 import com.personal.omnistore.data.GitHubSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -47,6 +48,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val playAccount: StateFlow<String?> = playState.asStateFlow()
 
     private var searchJob: Job? = null
+
+    private val githubSignedInState = MutableStateFlow(container.secrets.get(GitHubSource.TOKEN) != null)
+    val githubSignedIn: StateFlow<Boolean> = githubSignedInState.asStateFlow()
+
+    /** Non-null while waiting for the user to approve the code on github.com. */
+    private val githubCodeState = MutableStateFlow<GitHubAuth.DeviceCode?>(null)
+    val githubCode: StateFlow<GitHubAuth.DeviceCode?> = githubCodeState.asStateFlow()
+
+    val githubClientId: String get() = container.secrets.get(GITHUB_CLIENT_ID).orEmpty()
+
+    private var githubJob: Job? = null
 
     fun dismissMessage() = container.report(null)
 
@@ -178,9 +190,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         playState.value = null
     }
 
+    fun signInWithGoogle(email: String, oauthToken: String) = task(PLAY, "Signing in") {
+        val aasToken = container.googleAuth.exchange(email, oauthToken)
+        container.play.signIn(email, aasToken)
+        playState.value = container.play.email
+        container.report("Signed in to Google Play")
+    }
+
+    fun startGitHubSignIn(clientId: String) {
+        val id = clientId.trim()
+        if (id.isEmpty()) return
+        container.secrets.put(GITHUB_CLIENT_ID, id)
+        githubJob?.cancel()
+        githubJob = viewModelScope.launch {
+            try {
+                val code = container.githubAuth.start(id)
+                githubCodeState.value = code
+                saveGitHubToken(container.githubAuth.awaitToken(code))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                container.report(describe(error))
+            }
+            githubCodeState.value = null
+        }
+    }
+
+    fun cancelGitHubSignIn() {
+        githubJob?.cancel()
+        githubCodeState.value = null
+    }
+
     fun saveGitHubToken(token: String) {
-        container.secrets.put(GitHubSource.TOKEN, token.trim())
-        container.report(if (token.isBlank()) "GitHub token removed" else "GitHub token saved")
+        val clean = token.trim()
+        container.secrets.put(GitHubSource.TOKEN, clean)
+        container.github.resetLimits()
+        githubSignedInState.value = clean.isNotEmpty()
+        container.report(if (clean.isEmpty()) "Signed out of GitHub" else "Signed in to GitHub")
     }
 
     fun addRepo(url: String, fingerprint: String) {
@@ -213,5 +259,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val CHECK_ALL = "check-all"
         const val PLAY = "play-account"
+        private const val GITHUB_CLIENT_ID = "github.client"
     }
 }

@@ -84,4 +84,32 @@ class CoreTest {
         val html = """<a href="/store/apps/details?id=a.b"></a><a href="/store/apps/details?id=a.b"></a>"""
         assertEquals(listOf("a.b"), Links.playSearchIds(html))
     }
+
+    @Test
+    fun detectsGitHubRateLimits() {
+        assertEquals(31_000L, GitHubLimits.retryAt(429, "30", null, null, "", 1_000L))
+        assertEquals(50_000L, GitHubLimits.retryAt(403, null, "0", "50", "", 1_000L))
+        assertEquals(61_000L, GitHubLimits.retryAt(403, null, "9", null, "secondary rate limit", 1_000L))
+        assertNull(GitHubLimits.retryAt(403, null, "9", null, "forbidden", 1_000L))
+        assertNull(GitHubLimits.retryAt(404, null, "0", "50", "", 1_000L))
+    }
+
+    @Test
+    fun readsGitHubReleasePage() {
+        assertEquals("v1.2", GitHubParser.tagFromUrl("https://github.com/o/r/releases/tag/v1.2"))
+        assertNull(GitHubParser.tagFromUrl("https://github.com/o/r/releases"))
+        val html = """<a href="/o/r/releases/download/v1.2/app-arm64-v8a.apk">a</a>
+            <a href="/o/r/releases/download/v1.2/app-x86.apk">b</a><a href="/o/r/archive/v1.2.zip">c</a>"""
+        val release = requireNotNull(GitHubParser.webRelease("o/r", "v1.2", html, arm64, null))
+        assertEquals("https://github.com/o/r/releases/download/v1.2/app-arm64-v8a.apk", release.files.single().url)
+        assertEquals("v1.2", release.marker)
+    }
+
+    @Test
+    fun parsesGoogleSignInValues() {
+        assertEquals("oauth2_4/abc", AuthParsing.oauthToken("a=1; oauth_token=oauth2_4/abc; b=2"))
+        assertNull(AuthParsing.oauthToken("a=1"))
+        assertNull(AuthParsing.oauthToken(null))
+        assertEquals("aas_et/x=y", AuthParsing.keyValues("SID=1\nToken=aas_et/x=y\n")["Token"])
+    }
 }
