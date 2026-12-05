@@ -243,5 +243,38 @@ class CoreTest {
         assertEquals(1, details.screenshots.size)
     }
 
+    @Test
+    fun ignoresOnlyTheChosenUpdate() {
+        val app = TrackedApp(AppRef(SourceType.FDROID, "a.b", "https://r"), "A", "a.b", latestMarker = "3", latestVersionCode = 3)
+        val installed = InstalledInfo("1", 1)
+        assertEquals(UpdateStatus.IGNORED, Versions.status(app.copy(ignoredMarker = "3"), installed))
+        assertEquals(UpdateStatus.UPDATE_AVAILABLE, Versions.status(app.copy(ignoredMarker = "2"), installed))
+        assertEquals(UpdateStatus.NOT_INSTALLED, Versions.status(app.copy(ignoredMarker = "3"), null))
+    }
+
+    @Test
+    fun keepsOlderRepositoryVersionsAndPermissions() {
+        fun version(code: Int) = """{"file":{"name":"/$code.apk","sha256":"h"},
+            "manifest":{"versionName":"v$code","versionCode":$code,"usesPermission":[{"name":"p$code"}]}}"""
+        val index = """{"packages":{"a.b":{"versions":{"x":${version(1)},"y":${version(2)}}}}}"""
+        val app = FdroidIndexParser.parse(index.reader(), arm64, 30).single()
+        assertEquals(listOf(2L, 1L), app.versions.map { it.versionCode })
+        assertEquals(listOf("p2"), app.permissions)
+    }
+
+    @Test
+    fun restoresBackupsAndRejectsBadEntries() {
+        val good = TrackedApp(AppRef(SourceType.GITHUB, "o/r", filter = "arm"), "R", excluded = true, ignoredMarker = "v2")
+        val bad = TrackedApp(AppRef(SourceType.DIRECT, "http://insecure/a.apk"), "B")
+        val repo = BackupRepo("https://r.example/repo", "R", "")
+        val data = Backup.read(Backup.write(BackupData(listOf(good, bad), listOf(repo), wifiOnly = true)))
+        assertEquals(listOf(good), data.apps)
+        assertEquals(listOf(repo), data.repos)
+        assertEquals(1, data.skipped)
+        assertEquals(true, data.wifiOnly)
+        assertEquals(true, runCatching { Backup.read("{}") }.isFailure)
+        assertEquals("v1+2", GitHubParser.tagOfDownload("https://github.com/o/r/releases/download/v1+2/a.apk"))
+    }
+
     private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()
 }

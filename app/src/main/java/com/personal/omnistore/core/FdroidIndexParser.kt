@@ -20,11 +20,24 @@ data class FdroidApp(
     val author: String = "",
     val iconPath: String = "",
     val screenshotPaths: List<String> = emptyList(),
+    val permissions: List<String> = emptyList(),
+    /** Compatible stable versions, newest first. */
+    val versions: List<FdroidVersion> = emptyList(),
+)
+
+data class FdroidVersion(
+    val versionName: String,
+    val versionCode: Long,
+    val apkPath: String,
+    val sha256: String,
+    val size: Long,
 )
 
 data class FdroidEntry(val timestamp: Long, val indexPath: String, val sha256: String)
 
 object FdroidIndexParser {
+    private const val KEPT_VERSIONS = 10
+
     fun entry(json: String): FdroidEntry {
         val root = JsonParser.parseString(json).asJsonObject
         val index = requireNotNull(root.obj("index")) { "entry.json has no index" }
@@ -35,7 +48,7 @@ object FdroidIndexParser {
         )
     }
 
-    /** Streams index-v2.json, keeping only the newest compatible stable version of each app. */
+    /** Streams index-v2.json, keeping the newest compatible stable versions of each app. */
     fun parse(input: Reader, deviceAbis: List<String>, sdk: Int): List<FdroidApp> {
         val apps = mutableListOf<FdroidApp>()
         JsonReader(input).use { reader ->
@@ -60,23 +73,23 @@ object FdroidIndexParser {
 
     private fun toApp(packageName: String, body: JsonObject, deviceAbis: List<String>, sdk: Int): FdroidApp? {
         val versions = body.obj("versions") ?: return null
-        val best = versions.entrySet()
+        val compatible = versions.entrySet()
             .map { it.value.asJsonObject }
             .filter { isCompatible(it, deviceAbis, sdk) }
-            .maxByOrNull { it.obj("manifest")?.long("versionCode") ?: -1L }
-            ?: return null
+            .sortedByDescending { it.obj("manifest")?.long("versionCode") ?: -1L }
+        val best = compatible.firstOrNull() ?: return null
         val manifest = best.obj("manifest") ?: return null
-        val file = best.obj("file") ?: return null
+        val newest = toVersion(best) ?: return null
         val metadata = body.obj("metadata")
         return FdroidApp(
             packageName = packageName,
             name = localized(metadata?.obj("name")) ?: packageName,
             summary = localized(metadata?.obj("summary")).orEmpty(),
-            versionName = manifest.string("versionName") ?: return null,
-            versionCode = manifest.long("versionCode") ?: return null,
-            apkPath = file.string("name") ?: return null,
-            sha256 = file.string("sha256") ?: return null,
-            size = file.long("size") ?: 0L,
+            versionName = newest.versionName,
+            versionCode = newest.versionCode,
+            apkPath = newest.apkPath,
+            sha256 = newest.sha256,
+            size = newest.size,
             description = localized(metadata?.obj("description")).orEmpty(),
             whatsNew = localized(best.obj("whatsNew")).orEmpty(),
             author = metadata?.string("authorName").orEmpty(),
@@ -86,6 +99,22 @@ object FdroidIndexParser {
                 ?.takeIf { it.isJsonArray }?.asJsonArray
                 ?.mapNotNull { it.asJsonObject.string("name") }
                 .orEmpty(),
+            permissions = listOf("usesPermission", "usesPermissionSdk23")
+                .flatMap { key -> manifest.array(key)?.mapNotNull { it.asJsonObject.string("name") }.orEmpty() }
+                .distinct(),
+            versions = compatible.asSequence().mapNotNull(::toVersion).take(KEPT_VERSIONS).toList(),
+        )
+    }
+
+    private fun toVersion(version: JsonObject): FdroidVersion? {
+        val manifest = version.obj("manifest") ?: return null
+        val file = version.obj("file") ?: return null
+        return FdroidVersion(
+            versionName = manifest.string("versionName") ?: return null,
+            versionCode = manifest.long("versionCode") ?: return null,
+            apkPath = file.string("name") ?: return null,
+            sha256 = file.string("sha256") ?: return null,
+            size = file.long("size") ?: 0L,
         )
     }
 

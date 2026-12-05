@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -30,6 +31,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -51,6 +53,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -81,6 +85,7 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
     val fractions by viewModel.fractions.collectAsStateWithLifecycle()
     val queued by viewModel.queued.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val readPermissions by viewModel.permissions.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     val key = state.app.ref.key
@@ -97,6 +102,7 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
     val status = remember(app, refresh, busy[key]) { viewModel.status(app) }
 
     var menu by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf(false) }
     var viewing by rememberSaveable(key) { mutableStateOf<Int?>(null) }
 
     BackHandler(onBack = viewModel::closeDetail)
@@ -105,27 +111,39 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
         topBar = {
             TopAppBar(
                 title = { Text(app.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { TextButton(onClick = viewModel::closeDetail) { Text("←") } },
+                navigationIcon = {
+                    IconButton(onClick = viewModel::closeDetail, modifier = Modifier.size(64.dp)) {
+                        Text(
+                            "←",
+                            style = MaterialTheme.typography.displaySmall,
+                            modifier = Modifier.semantics { contentDescription = "Back" },
+                        )
+                    }
+                },
                 actions = {
                     TextButton(onClick = { share(context, app) }) { Text("Share") }
                     Box {
-                        TextButton(onClick = { menu = true }) { Text("⋮") }
+                        IconButton(onClick = { menu = true }) {
+                            Text("⋮", style = MaterialTheme.typography.headlineSmall)
+                        }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Manual download") },
-                                onClick = {
-                                    menu = false
-                                    viewModel.openManualDownload()
-                                },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("App info") },
-                                enabled = installed,
-                                onClick = {
-                                    menu = false
-                                    openAppInfo(context, packageName.orEmpty())
-                                },
-                            )
+                            val close = { menu = false }
+                            val idle = busy[key] == null
+                            MenuEntry("Manual download", close) { viewModel.openOptions(app, install = false) }
+                            MenuEntry("App info", close, enabled = installed) { openAppInfo(context, packageName.orEmpty()) }
+                            MenuEntry("Version history", close, enabled = idle) { viewModel.openOptions(app, install = true) }
+                            if (installed) MenuEntry("Reinstall", close, enabled = idle) { viewModel.installFromPage(app) }
+                            if (saved != null) {
+                                MenuEntry("Check for update", close, enabled = idle) { viewModel.check(saved) }
+                                if (status == UpdateStatus.UPDATE_AVAILABLE) {
+                                    MenuEntry("Ignore this version", close) { viewModel.setIgnored(saved, true) }
+                                }
+                                if (status == UpdateStatus.IGNORED) {
+                                    MenuEntry("Stop ignoring this version", close) { viewModel.setIgnored(saved, false) }
+                                }
+                                if (saved.packageName == null) MenuEntry("Link an installed app", close) { linking = true }
+                                MenuEntry("Remove from My apps", close) { viewModel.remove(saved) }
+                            }
                         }
                     }
                 },
@@ -162,31 +180,66 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
             }
             item {
                 val saveId = TaskService.saveId(key)
-                val installing = busy[key]
+                val running = busy[key]
                 val saving = busy[saveId]
+                val paused = key in queued
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (installing != null) {
-                        Progress(installing, fractions[key])
-                        if (key in queued) OutlinedButton(onClick = { viewModel.cancelInstall(app) }) { Text("Cancel") }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (installed) {
-                                OutlinedButton(onClick = { uninstall(context, packageName.orEmpty()) }) { Text("Uninstall") }
-                                if (status == UpdateStatus.UPDATE_AVAILABLE) {
-                                    Button(onClick = { viewModel.installFromPage(app) }) { Text("Update") }
-                                } else {
-                                    Button(onClick = { launchApp(context, packageName.orEmpty()) }) { Text("Open") }
-                                }
-                            } else {
-                                Button(onClick = { viewModel.installFromPage(app) }) {
-                                    Text(if (key in queued) "Resume install" else "Install")
-                                }
+                    if (running != null && running != MainViewModel.CHECKING) {
+                        Progress(running, fractions[key])
+                        ButtonRow {
+                            OutlinedButton(onClick = { viewModel.cancelInstall(app) }, modifier = Modifier.weight(1f)) {
+                                Text("Cancel")
                             }
-                            if (key in queued) {
-                                OutlinedButton(onClick = { viewModel.cancelInstall(app) }) { Text("Cancel") }
+                        }
+                    } else {
+                        if (running != null) Progress(running, null)
+                        val idle = running == null
+                        ButtonRow {
+                            val half = Modifier.weight(1f)
+                            when {
+                                paused -> {
+                                    OutlinedButton(onClick = { viewModel.cancelInstall(app) }, modifier = half) {
+                                        Text("Cancel")
+                                    }
+                                    Button(onClick = { viewModel.install(app) }, enabled = idle, modifier = half) {
+                                        Text("Resume")
+                                    }
+                                }
+                                installed -> {
+                                    OutlinedButton(
+                                        onClick = { uninstall(context, packageName.orEmpty()) },
+                                        enabled = idle,
+                                        modifier = half,
+                                    ) { Text("Uninstall") }
+                                    if (status == UpdateStatus.UPDATE_AVAILABLE) {
+                                        Button(onClick = { viewModel.installFromPage(app) }, enabled = idle, modifier = half) {
+                                            Text("Update")
+                                        }
+                                    } else {
+                                        val launchable = remember(packageName, refresh) {
+                                            context.packageManager.getLaunchIntentForPackage(packageName.orEmpty()) != null
+                                        }
+                                        Button(
+                                            onClick = { launchApp(context, packageName.orEmpty()) },
+                                            enabled = launchable,
+                                            modifier = half,
+                                        ) { Text("Open") }
+                                    }
+                                }
+                                else -> {
+                                    OutlinedButton(
+                                        onClick = { viewModel.addFromPage(app) },
+                                        enabled = saved == null,
+                                        modifier = half,
+                                    ) { Text(if (saved == null) "Track" else "Tracked") }
+                                    Button(onClick = { viewModel.installFromPage(app) }, enabled = idle, modifier = half) {
+                                        Text("Install")
+                                    }
+                                }
                             }
                         }
                     }
+                    if (status == UpdateStatus.IGNORED) Text("The newest version is ignored")
                     if (saving != null) {
                         Progress(saving, fractions[saveId])
                         TextButton(onClick = { viewModel.cancelDownload(app) }) { Text("Cancel manual download") }
@@ -228,13 +281,23 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
                     }
                 }
                 item { Section("Description", details?.description ?: "No description") }
+                item {
+                    PermissionSection(
+                        listed = details?.permissions ?: readPermissions[key],
+                        onDevice = remember(packageName, refresh) { viewModel.installedPermissions(packageName) },
+                        busy = busy[key] != null,
+                        onRead = { viewModel.readPermissions(app) },
+                        label = viewModel::permissionLabel,
+                    )
+                }
             }
         }
     }
 
-    state.manual?.let { options ->
-        ManualDownloadDialog(app, options, state.manualLoading, viewModel)
+    state.options?.let { options ->
+        OptionsDialog(app, options, state.optionsLoading, state.optionsInstall, installed, viewModel)
     }
+    if (linking) LinkDialog(app, viewModel, onClose = { linking = false })
     val shots = details?.screenshots.orEmpty()
     viewing?.let { index ->
         if (index in shots.indices) {
@@ -282,19 +345,101 @@ private fun LinkedText(text: String) {
 }
 
 @Composable
-private fun ManualDownloadDialog(app: TrackedApp, options: List<ManualOption>, loading: Boolean, viewModel: MainViewModel) {
+private fun MenuEntry(text: String, close: () -> Unit, enabled: Boolean = true, action: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text) },
+        enabled = enabled,
+        onClick = {
+            close()
+            action()
+        },
+    )
+}
+
+@Composable
+private fun ButtonRow(content: @Composable RowScope.() -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
+}
+
+@Composable
+private fun PermissionSection(
+    listed: List<String>?,
+    onDevice: List<String>?,
+    busy: Boolean,
+    onRead: () -> Unit,
+    label: (String) -> String,
+) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        Text("Permissions", style = MaterialTheme.typography.titleMedium)
+        val shown = listed ?: onDevice
+        if (listed == null) {
+            Text(
+                if (onDevice == null) {
+                    "This source does not list permissions before downloading."
+                } else {
+                    "These belong to the installed version."
+                },
+            )
+            OutlinedButton(onClick = onRead, enabled = !busy) { Text("Download and read the latest version's") }
+        }
+        if (shown != null) {
+            if (shown.isEmpty()) {
+                Text("No permissions requested")
+            } else {
+                TextButton(onClick = { open = !open }) {
+                    Text(if (open) "Hide ${shown.size} permissions" else "Show ${shown.size} permissions")
+                }
+                if (open) {
+                    SelectionContainer {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            shown.sorted().forEach { name ->
+                                Column {
+                                    Text(remember(name) { label(name) })
+                                    Text(name, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Version history (choosing installs) or manual download (choosing saves). */
+@Composable
+private fun OptionsDialog(
+    app: TrackedApp,
+    options: List<ManualOption>,
+    loading: Boolean,
+    install: Boolean,
+    installed: Boolean,
+    viewModel: MainViewModel,
+) {
     var code by rememberSaveable { mutableStateOf("") }
     val isPlay = app.ref.source == SourceType.PLAY
+    fun choose(choice: String?) {
+        if (install) viewModel.installVersion(app, choice) else viewModel.download(app, choice)
+    }
     AlertDialog(
-        onDismissRequest = { viewModel.closeManualDownload() },
-        title = { Text("Manual download") },
+        onDismissRequest = { viewModel.closeOptions() },
+        title = { Text(if (install) "Version history" else "Manual download") },
         text = {
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
-                Text("Saves the APK to Download/OmniStore without installing it.")
+                Text(
+                    when {
+                        !install -> "Saves the APK to Download/OmniStore without installing."
+                        installed -> "To go back to an older version, uninstall the app first. This deletes its data."
+                        else -> "Choose a version to install."
+                    },
+                )
+                if (isPlay) Text("Google Play lists only the newest version; older ones need their version code.")
                 if (loading) CircularProgressIndicator()
-                if (!loading && options.isEmpty()) Text("Nothing available to download")
+                if (!loading && options.isEmpty()) Text("Nothing available")
                 options.forEach { option ->
-                    TextButton(onClick = { viewModel.download(app, option.choice) }) {
+                    TextButton(onClick = { choose(option.choice) }) {
                         Text(listOfNotNull(option.label, option.size?.let(SpeedMeter::size)).joinToString(" · "))
                     }
                 }
@@ -302,17 +447,32 @@ private fun ManualDownloadDialog(app: TrackedApp, options: List<ManualOption>, l
                     OutlinedTextField(
                         value = code,
                         onValueChange = { value -> code = value.filter { it.isDigit() } },
-                        label = { Text("Or an older version code") },
+                        label = { Text("Older version code") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    TextButton(onClick = { viewModel.download(app, code) }, enabled = code.isNotEmpty()) {
-                        Text("Download this version")
-                    }
+                    TextButton(onClick = { choose(code) }, enabled = code.isNotEmpty()) { Text("Use this version") }
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { viewModel.closeManualDownload() }) { Text("Close") } },
+        confirmButton = { TextButton(onClick = { viewModel.closeOptions() }) { Text("Close") } },
+    )
+}
+
+@Composable
+private fun LinkDialog(app: TrackedApp, viewModel: MainViewModel, onClose: () -> Unit) {
+    var name by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Package name") },
+        text = { OutlinedTextField(name, { name = it }, label = { Text("com.example.app") }, singleLine = true) },
+        confirmButton = {
+            TextButton(onClick = {
+                viewModel.linkPackage(app, name)
+                onClose()
+            }) { Text("Link") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
 }
 

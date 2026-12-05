@@ -48,10 +48,11 @@ class TaskService : Service() {
         val key = intent?.getStringExtra(EXTRA_KEY)
         // A null intent means Android restarted the service after killing it.
         when (intent?.action ?: ACTION_RESUME) {
-            ACTION_INSTALL -> if (key != null) {
-                container.queue.add(key)
+            ACTION_INSTALL -> if (key != null && key !in jobs) {
+                container.queue.add(key, intent?.getStringExtra(EXTRA_CHOICE))
                 install(key)
             }
+            ACTION_INSPECT -> if (key != null) inspect(key)
             ACTION_CANCEL -> if (key != null) cancelInstall(key)
             ACTION_CHECK -> check(intent?.getBooleanExtra(EXTRA_MANUAL, false) == true)
             ACTION_SAVE -> if (key != null) save(key, intent?.getStringExtra(EXTRA_CHOICE))
@@ -109,7 +110,8 @@ class TaskService : Service() {
         container.setBusy(key, "Waiting")
         installLock.withLock {
             try {
-                withContext(Dispatchers.IO) { container.install(app) { progress(key, app.title, it) } }
+                val choice = container.queue.choice(key)
+                withContext(Dispatchers.IO) { container.install(app, choice) { progress(key, app.title, it) } }
                 container.queue.remove(key)
             } catch (error: CancellationException) {
                 throw error
@@ -125,6 +127,17 @@ class TaskService : Service() {
                 container.report(text)
                 container.notifications.installResult(key, text)
             }
+        }
+    }
+
+    private fun inspect(key: String) = launchTask(key) {
+        val app = container.appFor(key) ?: return@launchTask
+        try {
+            withContext(Dispatchers.IO) { container.inspect(app) { progress(key, app.title, it) } }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            container.report("${app.title}: ${error.message ?: Errors.detail(error)}")
         }
     }
 
@@ -194,6 +207,7 @@ class TaskService : Service() {
         const val ACTION_CHECK = "check"
         const val ACTION_RESUME = "resume"
         const val ACTION_SAVE = "save"
+        const val ACTION_INSPECT = "inspect"
         const val ACTION_CANCEL_SAVE = "cancel-save"
         private const val EXTRA_KEY = "key"
         private const val EXTRA_CHOICE = "choice"

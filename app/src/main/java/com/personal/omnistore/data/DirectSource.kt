@@ -3,6 +3,7 @@ package com.personal.omnistore.data
 import com.personal.omnistore.core.AppDetails
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.Links
+import com.personal.omnistore.core.ManualOption
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.RemoteFile
 import com.personal.omnistore.core.SearchResult
@@ -16,6 +17,24 @@ class DirectSource(private val http: Http, private val abis: List<String>) : App
         val file = release.files.first()
         val size = runCatching { http.head(file.url).length }.getOrNull()
         return AppDetails(title = Links.fileName(file.url), versionName = release.versionName, size = size)
+    }
+
+    /** Every APK a page links to; a direct APK link has only itself. */
+    override suspend fun manualOptions(ref: AppRef): List<ManualOption> {
+        val release = latest(ref)
+        val newest = release.files.first().url
+        if (newest == ref.id) return listOf(ManualOption(release.versionName, null, null))
+        return Links.apkLinks(http.text(ref.id), ref.id).map {
+            ManualOption(Links.fileName(it), null, it.takeUnless { url -> url == newest })
+        }
+    }
+
+    override suspend fun resolveChoice(ref: AppRef, choice: String?): Release =
+        if (choice == null) resolve(ref) else releaseFor(choice, runCatching { http.head(choice).fingerprint }.getOrDefault(""))
+
+    private fun releaseFor(url: String, fingerprint: String): Release {
+        val name = Links.fileName(url)
+        return Release(versionName = name, marker = "$url|$fingerprint", files = listOf(RemoteFile(name, url)))
     }
 
     override suspend fun latest(ref: AppRef): Release {
@@ -32,8 +51,7 @@ class DirectSource(private val http: Http, private val abis: List<String>) : App
             isApk -> head?.fingerprint.orEmpty()
             else -> runCatching { http.head(url).fingerprint }.getOrDefault("")
         }
-        val name = Links.fileName(url)
-        return Release(versionName = name, marker = "$url|$fingerprint", files = listOf(RemoteFile(name, url)))
+        return releaseFor(url, fingerprint)
     }
 
     private companion object {

@@ -42,8 +42,8 @@ If the push step is refused, set **Settings → Actions → General → Workflow
 - **GitHub:** the newest stable release with a suitable APK is used. Replies are cached for five
   minutes. When rate limited, installs and update checks read the public release page instead
   (without GitHub's file checksum). Signing in raises the limit.
-- **Links:** paste a direct APK link or a page listing APKs. Use the filter to choose a file.
-- **Apps you already had installed** from GitHub or a link: use "Link an installed app".
+- **Links:** paste a direct APK link or a page listing APKs into Search.
+- **Apps you already had installed** from GitHub or a link: use "Link an installed app" in the page menu.
 
 ## Updates, downloads and third-party repositories
 
@@ -62,13 +62,30 @@ If the push step is refused, set **Settings → Actions → General → Workflow
 
 ## App pages
 
-Tap an app in Search or My apps for its page: uninstall, install or update, changelog, previews
-and description. "Share" sends the app's link. The menu has manual download (saves the APK to
-Download/OmniStore without installing) and Android's app info for installed apps. The switch
-"Include in the nightly check" skips an app at night; "Check now" still includes it.
+Tap an app in Search or My apps to open its page. The two buttons are Track and Install, or
+Uninstall and Update/Open. The ⋮ menu holds manual download, app info, version history,
+reinstall, check for update, ignore this version, link an installed app and remove.
+"Include in the nightly check" skips an app at night; "Check for updates" still includes it.
 GitHub previews are the pictures found in the project's README; very long READMEs are shortened.
 In the picture viewer: tap hides the controls, pinch or double tap zooms, "Download" saves to
 Pictures/OmniStore. Direct links have no changelog, description or previews.
+
+- **Links:** paste one into Search to open its page. GitHub and web links offer a file name filter.
+- **Version history:** F-Droid repositories (up to ten versions), GitHub releases, and APKs listed
+  on a web page. Google Play needs the version code. Android refuses to install an older version
+  over a newer one, so uninstall first (this deletes the app's data). The skipped newer version
+  is ignored until something newer appears.
+- **Permissions:** F-Droid lists them; for other sources you can download the APK to read them.
+
+## My apps and settings
+
+- **Update all** queues every available update. Android still confirms each one.
+- **Wi-Fi only** applies to app downloads. A paused install is retried hourly or when you open
+  OmniStore.
+- **Import installed apps** matches your apps against your F-Droid repositories and, when signed
+  in, Google Play (package names are sent to Google for this).
+- **Back up / Restore** covers the app list, repositories and the Wi-Fi setting, never sign-ins.
+  Restoring only adds what is missing.
 
 ## GitHub sign-in
 

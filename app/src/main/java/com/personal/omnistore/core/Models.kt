@@ -54,6 +54,8 @@ data class TrackedApp(
     val latestVersionCode: Long? = null,
     /** Skipped by the nightly check. */
     val excluded: Boolean = false,
+    /** An update the user chose to skip; a newer one is offered again. */
+    val ignoredMarker: String? = null,
 )
 
 data class InstalledInfo(val versionName: String, val versionCode: Long)
@@ -63,4 +65,5 @@ enum class UpdateStatus(val label: String) {
     UPDATE_AVAILABLE("Update available"),
     UP_TO_DATE("Up to date"),
     UNKNOWN("Not checked"),
+    IGNORED("Update ignored"),
 }

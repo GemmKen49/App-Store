@@ -19,5 +19,9 @@ object PlayDetails {
             .orEmpty(),
         versionName = versionName,
         size = app.long("size")?.takeIf { it > 0 },
+        permissions = app.array("permissions")
+            ?.filter { it.isJsonPrimitive }
+            ?.map { it.asString }
+            ?.takeIf { it.isNotEmpty() },
     )
 }

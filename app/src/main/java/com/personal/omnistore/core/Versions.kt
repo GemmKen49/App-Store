@@ -38,6 +38,13 @@ object Versions {
     }
 
     fun status(app: TrackedApp, installed: InstalledInfo?): UpdateStatus {
+        val status = published(app, installed)
+        val ignored = status == UpdateStatus.UPDATE_AVAILABLE && app.ignoredMarker != null &&
+            app.ignoredMarker == app.latestMarker
+        return if (ignored) UpdateStatus.IGNORED else status
+    }
+
+    private fun published(app: TrackedApp, installed: InstalledInfo?): UpdateStatus {
         if (installed == null) return UpdateStatus.NOT_INSTALLED
         val latestCode = app.latestVersionCode
         if (latestCode != null) {

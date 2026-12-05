@@ -11,7 +11,8 @@ import kotlinx.coroutines.withContext
 
 /** Installs one APK, or a base APK with its splits, through Android's standard installer. */
 class ApkInstaller(private val context: Context) {
-    suspend fun install(files: List<File>, packageName: String, key: String, marker: String): Unit =
+    /** @param pinned the user picked this particular version. */
+    suspend fun install(files: List<File>, packageName: String, key: String, marker: String, pinned: Boolean): Unit =
         withContext(Dispatchers.IO) {
             val installer = context.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
@@ -29,6 +30,7 @@ class ApkInstaller(private val context: Context) {
                         .putExtra(InstallReceiver.EXTRA_KEY, key)
                         .putExtra(InstallReceiver.EXTRA_MARKER, marker)
                         .putExtra(InstallReceiver.EXTRA_PACKAGE, packageName)
+                        .putExtra(InstallReceiver.EXTRA_PINNED, pinned)
                     // The system fills in the result extras, so the PendingIntent must be mutable.
                     val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
                     val pending = PendingIntent.getBroadcast(

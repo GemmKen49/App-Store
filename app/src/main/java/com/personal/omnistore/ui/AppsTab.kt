@@ -8,17 +8,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -38,19 +35,35 @@ fun AppsTab(viewModel: MainViewModel) {
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
 
+    val updates = remember(apps, refresh, busy) {
+        apps.count { viewModel.status(it) == UpdateStatus.UPDATE_AVAILABLE }
+    }
+
     LazyColumn(contentPadding = screenPadding, verticalArrangement = itemSpacing) {
         item {
             val progress = busy[MainViewModel.CHECK_ALL]
-            Button(onClick = viewModel::checkAll, enabled = progress == null && apps.isNotEmpty()) {
-                Text(progress ?: "Check for updates")
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { viewModel.updateAll() },
+                        enabled = updates > 0,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (updates > 0) "Update all ($updates)" else "Update all") }
+                    OutlinedButton(
+                        onClick = { viewModel.checkAll() },
+                        enabled = progress == null && apps.isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Check for updates") }
+                }
+                progress?.let { Text(it) }
             }
         }
         if (apps.isEmpty()) {
-            item { Text("Nothing tracked yet. Add apps from Search or Add link.") }
+            item { Text("Nothing tracked yet. Add apps from Search, or import installed apps in Settings.") }
         }
         items(apps, key = { it.ref.key }) { app ->
-            val status = remember(app, refresh) { viewModel.status(app) }
-            val version = remember(app, refresh) { viewModel.installedVersion(app) }
+            val status = remember(app, refresh, busy[app.ref.key]) { viewModel.status(app) }
+            val version = remember(app, refresh, busy[app.ref.key]) { viewModel.installedVersion(app) }
             TrackedCard(app, status, version, busy[app.ref.key], app.ref.key in queued, viewModel)
         }
     }
@@ -65,7 +78,6 @@ private fun TrackedCard(
     queued: Boolean,
     viewModel: MainViewModel,
 ) {
-    var linking by remember { mutableStateOf(false) }
     Card(Modifier.fillMaxWidth().clickable { viewModel.open(app) }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(app.title, style = MaterialTheme.typography.titleMedium)
@@ -76,49 +88,9 @@ private fun TrackedCard(
             app.latestVersionName?.let { Text("Latest: $it") }
             if (progress != null) {
                 Text(progress)
-                if (queued) TextButton(onClick = { viewModel.cancelInstall(app) }) { Text("Cancel") }
-            } else {
-                if (queued) {
-                    Text("Download paused. It continues by itself, or tap below.")
-                    Row {
-                        TextButton(onClick = { viewModel.install(app) }) { Text("Resume now") }
-                        TextButton(onClick = { viewModel.cancelInstall(app) }) { Text("Cancel download") }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { viewModel.install(app) }) {
-                        Text(
-                            when (status) {
-                                UpdateStatus.UPDATE_AVAILABLE -> "Update"
-                                UpdateStatus.NOT_INSTALLED -> "Install"
-                                else -> "Reinstall"
-                            },
-                        )
-                    }
-                    TextButton(onClick = { viewModel.check(app.ref) }) { Text("Check") }
-                    TextButton(onClick = { viewModel.remove(app) }) { Text("Remove") }
-                }
-                if (app.packageName == null) {
-                    TextButton(onClick = { linking = true }) { Text("Link an installed app") }
-                }
+            } else if (queued) {
+                Text("Download paused. It continues by itself; open to resume or cancel.")
             }
         }
-    }
-    if (linking) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { linking = false },
-            title = { Text("Package name") },
-            text = {
-                OutlinedTextField(name, { name = it }, label = { Text("com.example.app") }, singleLine = true)
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.linkPackage(app, name)
-                    linking = false
-                }) { Text("Link") }
-            },
-            dismissButton = { TextButton(onClick = { linking = false }) { Text("Cancel") } },
-        )
     }
 }

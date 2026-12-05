@@ -8,6 +8,9 @@ import android.os.Build
 import com.personal.omnistore.background.CheckScheduler
 import com.personal.omnistore.background.Notifications
 import com.personal.omnistore.core.AppRef
+import com.personal.omnistore.core.Backup
+import com.personal.omnistore.core.BackupData
+import com.personal.omnistore.core.BackupRepo
 import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.Release
@@ -18,10 +21,12 @@ import com.personal.omnistore.core.SpeedMeter
 import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.core.UpdateStatus
 import com.personal.omnistore.core.Versions
+import com.personal.omnistore.data.AppSettings
 import com.personal.omnistore.data.AppSource
 import com.personal.omnistore.data.DeviceProperties
 import com.personal.omnistore.data.DirectSource
 import com.personal.omnistore.data.Exporter
+import com.personal.omnistore.data.FdroidRepo
 import com.personal.omnistore.data.FdroidSource
 import com.personal.omnistore.data.GitHubAuth
 import com.personal.omnistore.data.GitHubSource
@@ -47,6 +52,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/** Raised when "Wi-Fi only" is on and the connection is metered. The download resumes later. */
+class WaitingForWifi : IOException("Waiting for Wi-Fi (Wi-Fi only is on)")
 
 class OmniApp : Application() {
     lateinit var container: AppContainer
@@ -95,6 +103,7 @@ class AppContainer(context: Context) {
     val secrets = SecureStore(context)
     val tracked = TrackedStore(context)
     val repos = RepoStore(context)
+    val settings = AppSettings(context)
     val installed = InstalledApps(context)
     private val exporter = Exporter(context)
     private val installer = ApkInstaller(context)
@@ -131,6 +140,45 @@ class AppContainer(context: Context) {
         }
     }
 
+    private val permissionState = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+
+    /** Permissions read from downloaded files, for sources that do not list them. */
+    val permissions: StateFlow<Map<String, List<String>>> = permissionState.asStateFlow()
+
+    /** Downloads the newest release and reads its permissions. Installing afterwards reuses the files. */
+    suspend fun inspect(app: TrackedApp, onProgress: (String) -> Unit) {
+        val ref = app.ref
+        val folder = folder(ref.key)
+        withRetries(folder, onProgress) {
+            onProgress("Looking up the latest version")
+            val release = source(ref.source).resolve(ref)
+            val files = download(ref.key, ref, release, folder, onProgress)
+            val found = files.flatMap { installed.archivePermissions(it.absolutePath) }.distinct()
+            permissionState.update { it + (ref.key to found) }
+        }
+    }
+
+    /** Backup of the app list and repositories. */
+    fun backup(): String = Backup.write(
+        BackupData(
+            apps = tracked.apps.value,
+            repos = repos.repos.value.map { BackupRepo(it.url, it.name, it.fingerprint) },
+            wifiOnly = settings.wifiOnly.value,
+        ),
+    )
+
+    /** Adds what is missing; entries already here keep their current settings. */
+    fun restore(text: String): String {
+        val data = Backup.read(text)
+        val newRepos = data.repos.filter { repos.find(it.url) == null }
+        newRepos.forEach { repos.put(FdroidRepo(it.url, it.name, it.fingerprint)) }
+        val newApps = data.apps.filter { tracked.find(it.ref.key) == null }
+        newApps.forEach(tracked::add)
+        if (data.wifiOnly) settings.setWifiOnly(true)
+        val skipped = if (data.skipped > 0) ", ${data.skipped} unreadable entries skipped" else ""
+        return "Restored ${newApps.size} app(s) and ${newRepos.size} repositories$skipped"
+    }
+
     fun deleteDownloads(key: String) {
         folder(key).deleteRecursively()
     }
@@ -141,14 +189,14 @@ class AppContainer(context: Context) {
      * Downloads the newest release, checks it is the expected app, hands it to Android and waits for
      * the result. Interrupted downloads are retried and continue where they stopped.
      */
-    suspend fun install(app: TrackedApp, onProgress: (String) -> Unit) {
+    suspend fun install(app: TrackedApp, choice: String?, onProgress: (String) -> Unit) {
         val ref = app.ref
         val folder = folder(ref.key)
         withRetries(folder, onProgress) {
-            onProgress("Looking up the latest version")
-            val release = source(ref.source).resolve(ref)
+            onProgress(if (choice == null) "Looking up the latest version" else "Looking up that version")
+            val release = source(ref.source).resolveChoice(ref, choice)
             val files = download(ref.key, ref, release, folder, onProgress)
-            handOver(app, release, files, onProgress)
+            handOver(app, release, files, choice != null, onProgress)
         }
     }
 
@@ -210,6 +258,8 @@ class AppContainer(context: Context) {
             } catch (error: SecurityException) {
                 folder.deleteRecursively()
                 throw error
+            } catch (error: WaitingForWifi) {
+                throw error
             } catch (error: Exception) {
                 if (!Retry.isTransient(error)) throw error
                 val bytes = folder.listFiles()?.sumOf { it.length() } ?: 0L
@@ -238,6 +288,7 @@ class AppContainer(context: Context) {
         note.writeText(release.marker)
         val sizes = release.files.map { it.size }
         val wholeSize = if (sizes.all { it != null }) sizes.sumOf { it ?: 0L } else null
+        requireAllowedNetwork()
         val meter = SpeedMeter()
         var finished = 0L
         return release.files.mapIndexed { index, remote ->
@@ -247,6 +298,8 @@ class AppContainer(context: Context) {
                 val overall = if (wholeSize != null) finished + done else done
                 val size = wholeSize ?: total
                 meter.update(overall, size, System.nanoTime() / 1_000_000)?.let { sample ->
+                    // The phone may have moved to mobile data since the download began.
+                    if (done < total || total <= 0) requireAllowedNetwork()
                     sample.fraction?.let { value -> fractionState.update { it + (taskId to value) } }
                     onProgress("Downloading$part: ${sample.describe()}")
                 }
@@ -256,7 +309,19 @@ class AppContainer(context: Context) {
         }
     }
 
-    private suspend fun handOver(app: TrackedApp, release: Release, files: List<File>, onProgress: (String) -> Unit) {
+    private fun requireAllowedNetwork() {
+        if (!settings.wifiOnly.value) return
+        val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+        if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true) throw WaitingForWifi()
+    }
+
+    private suspend fun handOver(
+        app: TrackedApp,
+        release: Release,
+        files: List<File>,
+        pinned: Boolean,
+        onProgress: (String) -> Unit,
+    ) {
         val key = app.ref.key
         val found = files.firstNotNullOfOrNull { installed.archivePackageName(it.absolutePath) }
         if (found == null) {
@@ -267,20 +332,32 @@ class AppContainer(context: Context) {
         if (expected != null && expected != found) {
             throw SecurityException("Expected $expected but the download is $found")
         }
-        tracked.update(key) {
-            it.copy(
-                packageName = found,
-                latestMarker = release.marker,
-                latestVersionName = release.versionName,
-                latestVersionCode = release.versionCode,
+        val current = installed.info(found)
+        val offered = files.firstNotNullOfOrNull { installed.archiveVersionCode(it.absolutePath) }
+        if (current != null && offered != null && offered < current.versionCode) {
+            error(
+                "Android cannot install an older version over a newer one. Uninstall the app first " +
+                    "(this deletes its data), then choose the version again. The download is kept.",
             )
+        }
+        tracked.update(key) {
+            if (pinned) {
+                it.copy(packageName = found)
+            } else {
+                it.copy(
+                    packageName = found,
+                    latestMarker = release.marker,
+                    latestVersionName = release.versionName,
+                    latestVersionCode = release.versionCode,
+                )
+            }
         }
         fractionState.update { it - key }
         onProgress("Installing")
         val result = CompletableDeferred<Boolean>()
         installResults[key] = result
         try {
-            installer.install(files, found, key, release.marker)
+            installer.install(files, found, key, release.marker, pinned)
             onProgress("Waiting for Android, confirm the prompt or notification")
             // If nobody answers, the notification stays and the receiver still records a later answer.
             withTimeoutOrNull(CONFIRM_TIMEOUT_MS) { result.await() }

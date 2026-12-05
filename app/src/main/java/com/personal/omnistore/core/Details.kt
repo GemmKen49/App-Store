@@ -11,6 +11,8 @@ data class AppDetails(
     val screenshots: List<String> = emptyList(),
     val versionName: String? = null,
     val size: Long? = null,
+    /** Null when the source does not say before downloading. */
+    val permissions: List<String>? = null,
 )
 
 /** One thing that can be downloaded by hand. [choice] tells the source which one. */

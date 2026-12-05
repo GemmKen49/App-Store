@@ -17,12 +17,13 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.personal.omnistore.core.Links
 import com.personal.omnistore.core.SearchResult
 import com.personal.omnistore.core.SourceType
 
@@ -37,60 +39,94 @@ import com.personal.omnistore.core.SourceType
 fun SearchTab(viewModel: MainViewModel) {
     val state by viewModel.search.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val tracked by viewModel.tracked.collectAsStateWithLifecycle()
     var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf("") }
+    val link = remember(query) {
+        if (query.trim().startsWith("https://", ignoreCase = true)) Links.classify(query) else null
+    }
+    val submit: () -> Unit = {
+        if (link != null) viewModel.openLink(query, filter) else viewModel.runSearch(query)
+    }
 
     LazyColumn(contentPadding = screenPadding, verticalArrangement = itemSpacing) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(SourceType.GITHUB, SourceType.FDROID, SourceType.PLAY).forEach { source ->
-                        FilterChip(
-                            selected = state.source == source,
-                            onClick = { viewModel.selectSource(source) },
-                            label = { Text(source.label) },
-                        )
+                if (link == null) {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(SourceType.GITHUB, SourceType.FDROID, SourceType.PLAY).forEach { source ->
+                            FilterChip(
+                                selected = state.source == source,
+                                onClick = { viewModel.selectSource(source) },
+                                label = { Text(source.label) },
+                            )
+                        }
                     }
                 }
                 OutlinedTextField(
                     value = query,
                     onValueChange = { query = it },
-                    label = { Text("Search ${state.source.label}") },
+                    label = { Text("Search ${state.source.label} or paste a link") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { viewModel.runSearch(query) }),
+                    keyboardActions = KeyboardActions(onSearch = { submit() }),
+                    trailingIcon = {
+                        if (query.isNotEmpty()) {
+                            TextButton(onClick = {
+                                query = ""
+                                filter = ""
+                            }) { Text("✕") }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Button(onClick = { viewModel.runSearch(query) }, enabled = query.isNotBlank()) { Text("Search") }
-                if (state.source == SourceType.FDROID) {
-                    Text("The first search downloads each repository index and can take a minute.")
+                if (link != null) {
+                    Text("${link.source.label} link detected")
+                    // Only sources that offer several files can use a filter.
+                    if (link.source == SourceType.GITHUB || link.source == SourceType.DIRECT) {
+                        OutlinedTextField(
+                            value = filter,
+                            onValueChange = { filter = it },
+                            label = { Text("File name filter (optional regex)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                            keyboardActions = KeyboardActions(onGo = { submit() }),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
-                if (state.loading) CircularProgressIndicator()
-                if (state.searched && state.results.isEmpty()) Text("No results")
+                Button(onClick = submit, enabled = query.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                    Text(if (link != null) "Open page" else "Search")
+                }
+                if (link == null) {
+                    if (state.source == SourceType.FDROID) {
+                        Text("The first search downloads each repository index and can take a minute.")
+                    }
+                    if (state.loading) CircularProgressIndicator()
+                    if (state.searched && state.results.isEmpty()) Text("No results")
+                }
             }
         }
-        items(state.results, key = { it.ref.key }) { result ->
-            ResultCard(result, busy[result.ref.key], viewModel)
+        if (link == null) {
+            items(state.results, key = { it.ref.key }) { result ->
+                val isTracked = tracked.any { it.ref.key == result.ref.key }
+                ResultCard(result, busy[result.ref.key], isTracked, viewModel)
+            }
         }
     }
 }
 
 @Composable
-private fun ResultCard(result: SearchResult, progress: String?, viewModel: MainViewModel) {
+private fun ResultCard(result: SearchResult, progress: String?, tracked: Boolean, viewModel: MainViewModel) {
     Card(Modifier.fillMaxWidth().clickable { viewModel.open(result) }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(result.title, style = MaterialTheme.typography.titleMedium)
             Text(result.subtitle, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            if (progress != null) {
-                Text(progress)
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { viewModel.installResult(result) }) { Text("Install") }
-                    OutlinedButton(onClick = { viewModel.add(result) }) { Text("Track") }
-                }
-            }
+            if (tracked) Text("In My apps", color = MaterialTheme.colorScheme.primary)
+            progress?.let { Text(it) }
         }
     }
 }

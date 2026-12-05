@@ -60,19 +60,39 @@ class InstallQueue(context: Context) {
     private val state = MutableStateFlow(prefs.getStringSet(KEY, emptySet()).orEmpty().toSet())
     val keys: StateFlow<Set<String>> = state.asStateFlow()
 
-    private fun save(value: Set<String>) {
-        state.value = value
-        prefs.edit().putStringSet(KEY, value).apply()
+    /** The particular version asked for, or null for the newest. */
+    fun choice(key: String): String? = prefs.getString(CHOICE + key, null)
+
+    @Synchronized
+    fun add(key: String, choice: String? = null) {
+        state.value = state.value + key
+        prefs.edit().putStringSet(KEY, state.value).putString(CHOICE + key, choice).apply()
     }
 
     @Synchronized
-    fun add(key: String) = save(state.value + key)
-
-    @Synchronized
-    fun remove(key: String) = save(state.value - key)
+    fun remove(key: String) {
+        state.value = state.value - key
+        prefs.edit().putStringSet(KEY, state.value).remove(CHOICE + key).apply()
+    }
 
     private companion object {
         const val KEY = "keys"
+        const val CHOICE = "choice:"
+    }
+}
+
+class AppSettings(context: Context) {
+    private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val wifiState = MutableStateFlow(prefs.getBoolean(WIFI_ONLY, false))
+    val wifiOnly: StateFlow<Boolean> = wifiState.asStateFlow()
+
+    fun setWifiOnly(value: Boolean) {
+        wifiState.value = value
+        prefs.edit().putBoolean(WIFI_ONLY, value).apply()
+    }
+
+    private companion object {
+        const val WIFI_ONLY = "wifiOnly"
     }
 }
 

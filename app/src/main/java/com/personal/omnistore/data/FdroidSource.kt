@@ -6,7 +6,9 @@ import com.personal.omnistore.core.AppDetails
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.FdroidApp
 import com.personal.omnistore.core.FdroidIndexParser
+import com.personal.omnistore.core.FdroidVersion
 import com.personal.omnistore.core.Hashes
+import com.personal.omnistore.core.ManualOption
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.RemoteFile
 import com.personal.omnistore.core.ResumableDownload
@@ -37,8 +39,8 @@ class FdroidSource(
     // The suffix changes whenever the saved fields change, so old caches are rebuilt.
     private fun cacheFile(url: String): File {
         val name = Hashes.sha256(url.toByteArray())
-        File(directory, "$name.json").delete()
-        return File(directory, "$name.v2.json")
+        listOf("$name.json", "$name.v2.json").forEach { File(directory, it).delete() }
+        return File(directory, "$name.v3.json")
     }
 
     private fun readCache(url: String): Cache? = memory[url] ?: runCatching {
@@ -144,24 +146,12 @@ class FdroidSource(
     }
 
     override suspend fun latest(ref: AppRef): Release {
-        val url = requireNotNull(ref.repoUrl) { "Missing repository" }
-        val app = apps(url).firstOrNull { it.packageName == ref.id }
-            ?: error("${ref.id} has no compatible version in this repository")
-        return Release(
-            versionName = app.versionName,
-            marker = app.versionCode.toString(),
-            versionCode = app.versionCode,
-            packageName = app.packageName,
-            files = listOf(
-                RemoteFile("${app.packageName}.apk", "$url/${app.apkPath.trimStart('/')}", app.sha256, app.size),
-            ),
-        )
+        val (url, app) = find(ref)
+        return release(url, app.packageName, FdroidVersion(app.versionName, app.versionCode, app.apkPath, app.sha256, app.size))
     }
 
     override suspend fun details(ref: AppRef): AppDetails {
-        val url = requireNotNull(ref.repoUrl) { "Missing repository" }
-        val app = apps(url).firstOrNull { it.packageName == ref.id }
-            ?: error("${ref.id} has no compatible version in this repository")
+        val (url, app) = find(ref)
         fun address(path: String) = "$url/${path.trimStart('/')}"
         return AppDetails(
             title = app.name,
@@ -174,7 +164,56 @@ class FdroidSource(
             screenshots = app.screenshotPaths.map(::address),
             versionName = app.versionName,
             size = app.size.takeIf { it > 0 },
+            permissions = app.permissions,
         )
+    }
+
+    private suspend fun find(ref: AppRef): Pair<String, FdroidApp> {
+        val url = requireNotNull(ref.repoUrl) { "Missing repository" }
+        val app = apps(url).firstOrNull { it.packageName == ref.id }
+            ?: error("${ref.id} has no compatible version in this repository")
+        return url to app
+    }
+
+    override suspend fun manualOptions(ref: AppRef): List<ManualOption> = find(ref).second.versions.map {
+        ManualOption("${it.versionName} (${it.versionCode})", it.size.takeIf { size -> size > 0 }, it.versionCode.toString())
+    }
+
+    override suspend fun resolveChoice(ref: AppRef, choice: String?): Release {
+        if (choice == null) return resolve(ref)
+        val (url, app) = find(ref)
+        val version = app.versions.firstOrNull { it.versionCode.toString() == choice }
+            ?: error("That version is no longer in the repository")
+        return release(url, app.packageName, version)
+    }
+
+    private fun release(url: String, packageName: String, version: FdroidVersion) = Release(
+        versionName = version.versionName,
+        marker = version.versionCode.toString(),
+        versionCode = version.versionCode,
+        packageName = packageName,
+        files = listOf(
+            RemoteFile("$packageName.apk", "$url/${version.apkPath.trimStart('/')}", version.sha256, version.size),
+        ),
+    )
+
+    /** Which configured repositories offer each of [packages]. Unreachable repositories are left out. */
+    suspend fun offering(packages: Set<String>): Map<String, List<FdroidRepo>> {
+        val found = mutableMapOf<String, MutableList<FdroidRepo>>()
+        for (repo in repos.repos.value) {
+            val list = try {
+                apps(repo.url)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: SecurityException) {
+                throw error
+            } catch (_: Exception) {
+                continue
+            }
+            list.filter { it.packageName in packages }
+                .forEach { found.getOrPut(it.packageName) { mutableListOf() }.add(repo) }
+        }
+        return found
     }
 
     private companion object {

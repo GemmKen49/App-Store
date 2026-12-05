@@ -24,7 +24,12 @@ class InstallReceiver : BroadcastReceiver() {
         val success = status == PackageInstaller.STATUS_SUCCESS
         if (success) {
             val marker = intent.getStringExtra(EXTRA_MARKER)
-            container.tracked.update(key) { it.copy(installedMarker = marker, packageName = packageName) }
+            val pinned = intent.getBooleanExtra(EXTRA_PINNED, false)
+            container.tracked.update(key) {
+                // Choosing an older version also skips the newer one, so it is not offered straight back.
+                val ignored = if (pinned && marker != it.latestMarker) it.latestMarker else it.ignoredMarker
+                it.copy(installedMarker = marker, packageName = packageName, ignoredMarker = ignored)
+            }
             container.deleteDownloads(key)
             container.report("Installed $packageName")
             container.notifications.installResult(key, "Installed $packageName")
@@ -50,5 +55,6 @@ class InstallReceiver : BroadcastReceiver() {
         const val EXTRA_KEY = "omnistore.key"
         const val EXTRA_MARKER = "omnistore.marker"
         const val EXTRA_PACKAGE = "omnistore.package"
+        const val EXTRA_PINNED = "omnistore.pinned"
     }
 }

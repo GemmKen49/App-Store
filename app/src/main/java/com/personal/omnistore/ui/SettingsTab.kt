@@ -54,12 +54,51 @@ fun SettingsTab(viewModel: MainViewModel) {
         HorizontalDivider()
         NightlyCheck(viewModel)
         HorizontalDivider()
+        Downloads(viewModel)
+        HorizontalDivider()
+        AppList(viewModel)
+        HorizontalDivider()
         PlayAccount(viewModel)
         HorizontalDivider()
         GitHubAccount(viewModel)
         HorizontalDivider()
         Repositories(viewModel)
     }
+}
+
+@Composable
+private fun Downloads(viewModel: MainViewModel) {
+    val wifiOnly by viewModel.wifiOnly.collectAsStateWithLifecycle()
+    Heading("Downloads")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(checked = wifiOnly, onCheckedChange = viewModel::setWifiOnly)
+        Text("Download apps on Wi-Fi only")
+    }
+    Text("Applies to unmetered connections. Searching and update checks still use mobile data.")
+}
+
+@Composable
+private fun AppList(viewModel: MainViewModel) {
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val export = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri?.let(viewModel::exportBackup)
+    }
+    // Any type, because file managers often label JSON files differently.
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(viewModel::importBackup)
+    }
+    val idle = busy[MainViewModel.BACKUP] == null
+    Heading("App list")
+    Button(onClick = { viewModel.openImport() }, modifier = Modifier.fillMaxWidth()) { Text("Import installed apps") }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(onClick = { export.launch("omnistore-backup.json") }, enabled = idle, modifier = Modifier.weight(1f)) {
+            Text("Back up")
+        }
+        Button(onClick = { restore.launch(arrayOf("*/*")) }, enabled = idle, modifier = Modifier.weight(1f)) {
+            Text("Restore")
+        }
+    }
+    Text("A backup holds your app list, repositories and the Wi-Fi setting. It never holds sign-ins.")
 }
 
 @Composable

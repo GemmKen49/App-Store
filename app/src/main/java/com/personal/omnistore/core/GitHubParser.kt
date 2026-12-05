@@ -63,6 +63,13 @@ object GitHubParser {
             }
         }
 
+    /** The tag inside a release download address, as the releases list spells it. */
+    fun tagOfDownload(url: String): String {
+        val tag = url.substringBeforeLast('/').substringAfterLast('/')
+        // "+" is literal in a path, so protect it from form decoding.
+        return java.net.URLDecoder.decode(tag.replace("+", "%2B"), "UTF-8")
+    }
+
     /** Decodes the file returned by the repository readme endpoint. */
     fun readme(json: String): String? = JsonParser.parseString(json).asJsonObject.string("content")
         ?.let { String(java.util.Base64.getMimeDecoder().decode(it), Charsets.UTF_8) }

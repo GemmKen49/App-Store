@@ -25,7 +25,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 private enum class Tab(val label: String, val symbol: String) {
     SEARCH("Search", "⌕"),
     APPS("My apps", "▤"),
-    LINK("Add link", "+"),
     SETTINGS("Settings", "⚙"),
 }
 
@@ -42,11 +41,14 @@ fun OmniStoreScreen(viewModel: MainViewModel) {
             tab = Tab.APPS
             // Opening "My apps" from a notification also leaves any open app page.
             viewModel.closeDetail()
+            viewModel.closeImport()
             viewModel.requestOpenApps(false)
         }
     }
 
     val detail by viewModel.detail.collectAsStateWithLifecycle()
+    val importing by viewModel.importing.collectAsStateWithLifecycle()
+
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             bottomBar = {
@@ -67,11 +69,11 @@ fun OmniStoreScreen(viewModel: MainViewModel) {
                 when (tab) {
                     Tab.SEARCH -> SearchTab(viewModel)
                     Tab.APPS -> AppsTab(viewModel)
-                    Tab.LINK -> LinkTab(viewModel)
                     Tab.SETTINGS -> SettingsTab(viewModel)
                 }
             }
         }
+        importing?.let { ImportScreen(it, viewModel) }
         detail?.let { DetailScreen(it, viewModel) }
     }
 }

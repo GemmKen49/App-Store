@@ -1,6 +1,7 @@
 package com.personal.omnistore.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.personal.omnistore.AppContainer
@@ -20,6 +21,7 @@ import com.personal.omnistore.core.Versions
 import com.personal.omnistore.data.FdroidRepo
 import com.personal.omnistore.data.GitHubAuth
 import com.personal.omnistore.data.GitHubSource
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,9 +38,22 @@ data class DetailState(
     val loading: Boolean = true,
     val details: AppDetails? = null,
     val error: String? = null,
-    /** Non-null while the manual download dialog is open; empty while its list loads. */
-    val manual: List<ManualOption>? = null,
-    val manualLoading: Boolean = false,
+    /** Non-null while a list of versions or files is open; empty while it loads. */
+    val options: List<ManualOption>? = null,
+    val optionsLoading: Boolean = false,
+    /** True for version history (choosing installs), false for manual download (choosing saves). */
+    val optionsInstall: Boolean = false,
+)
+
+/** An installed app that at least one source offers. The first of [refs] is suggested. */
+data class ImportItem(val packageName: String, val label: String, val refs: List<Pair<String, AppRef>>)
+
+data class ImportState(
+    val loading: Boolean = true,
+    val items: List<ImportItem> = emptyList(),
+    /** Chosen source for each ticked package. */
+    val selected: Map<String, AppRef> = emptyMap(),
+    val notes: List<String> = emptyList(),
 )
 
 data class SearchState(
@@ -156,9 +171,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         detailState.value = null
     }
 
-    fun openManualDownload() {
-        val app = detailState.value?.app ?: return
-        detailState.update { it?.copy(manual = emptyList(), manualLoading = true) }
+    /** Opens the list of versions or files: to install one, or only to save it. */
+    fun openOptions(app: TrackedApp, install: Boolean) {
+        detailState.update { it?.copy(options = emptyList(), optionsLoading = true, optionsInstall = install) }
         viewModelScope.launch {
             val options = try {
                 container.source(app.ref.source).manualOptions(app.ref)
@@ -169,21 +184,156 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 emptyList()
             }
             detailState.update {
-                if (it?.app?.ref == app.ref && it.manual != null) it.copy(manual = options, manualLoading = false) else it
+                if (it?.app?.ref == app.ref && it.options != null) {
+                    it.copy(options = options, optionsLoading = false)
+                } else {
+                    it
+                }
             }
         }
     }
 
-    fun closeManualDownload() = detailState.update { it?.copy(manual = null, manualLoading = false) }
+    fun closeOptions() = detailState.update { it?.copy(options = null, optionsLoading = false) }
 
     fun download(app: TrackedApp, choice: String?) {
         if (container.tracked.find(app.ref.key) == null) container.viewed[app.ref.key] = app
         TaskService.start(getApplication(), TaskService.ACTION_SAVE, app.ref.key, choice)
-        closeManualDownload()
+        closeOptions()
+    }
+
+    fun installVersion(app: TrackedApp, choice: String?) {
+        container.tracked.add(app)
+        TaskService.start(getApplication(), TaskService.ACTION_INSTALL, app.ref.key, choice)
+        closeOptions()
     }
 
     fun cancelDownload(app: TrackedApp) =
         TaskService.start(getApplication(), TaskService.ACTION_CANCEL_SAVE, app.ref.key)
+
+    val permissions = container.permissions
+
+    fun readPermissions(app: TrackedApp) {
+        if (container.tracked.find(app.ref.key) == null) container.viewed[app.ref.key] = app
+        TaskService.start(getApplication(), TaskService.ACTION_INSPECT, app.ref.key)
+    }
+
+    fun installedPermissions(packageName: String?) = packageName?.let(container.installed::permissions)
+
+    fun permissionLabel(name: String) = container.installed.permissionLabel(name)
+
+    fun setIgnored(app: TrackedApp, ignored: Boolean) =
+        container.tracked.update(app.ref.key) { it.copy(ignoredMarker = it.latestMarker.takeIf { _ -> ignored }) }
+
+    val wifiOnly = container.settings.wifiOnly
+
+    fun setWifiOnly(value: Boolean) = container.settings.setWifiOnly(value)
+
+    fun exportBackup(uri: Uri) = task(BACKUP, "Saving backup") {
+        val text = container.backup()
+        withContext(Dispatchers.IO) {
+            val output = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+            requireNotNull(output) { "Could not write that file" }.use { it.write(text.toByteArray()) }
+        }
+        container.report("Backup saved")
+    }
+
+    fun importBackup(uri: Uri) = task(BACKUP, "Restoring backup") {
+        val text = withContext(Dispatchers.IO) {
+            val input = getApplication<Application>().contentResolver.openInputStream(uri)
+            requireNotNull(input) { "Could not read that file" }.use { stream ->
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(8192)
+                while (true) {
+                    val read = stream.read(chunk)
+                    if (read < 0) break
+                    buffer.write(chunk, 0, read)
+                    require(buffer.size() <= MAX_BACKUP_BYTES) { "That file is too large to be a backup" }
+                }
+                buffer.toString("UTF-8")
+            }
+        }
+        container.report(container.restore(text))
+    }
+
+    private val importState = MutableStateFlow<ImportState?>(null)
+    val importing: StateFlow<ImportState?> = importState.asStateFlow()
+    private var importJob: Job? = null
+
+    fun openImport() {
+        importJob?.cancel()
+        importState.value = ImportState()
+        importJob = viewModelScope.launch {
+            try {
+                importState.value = findImportable()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                importState.value = ImportState(loading = false, notes = listOf(describe(error)))
+            }
+        }
+    }
+
+    private suspend fun findImportable(): ImportState = withContext(Dispatchers.IO) {
+        val tracked = container.tracked.apps.value.mapNotNull { it.packageName }.toSet()
+        val apps = container.installed.userApps().filterNot { it.packageName in tracked }
+        val names = apps.map { it.packageName }
+        val notes = mutableListOf<String>()
+        suspend fun <T> attempt(name: String, fallback: T, block: suspend () -> T): T = try {
+            block()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            notes += "$name could not be searched: ${describe(error)}"
+            fallback
+        }
+        val fdroid = attempt("F-Droid", emptyMap()) { container.fdroid.offering(names.toSet()) }
+        val play = attempt("Google Play", emptySet()) { container.play.known(names) }
+        if (!container.play.isSignedIn) notes += "Sign in to Google Play in Settings to find Play apps too."
+        val items = apps.mapNotNull { app ->
+            val fromRepos = fdroid[app.packageName].orEmpty().map {
+                it.name to AppRef(SourceType.FDROID, app.packageName, it.url)
+            }
+            val fromPlay = if (app.packageName in play) {
+                listOf(SourceType.PLAY.label to AppRef(SourceType.PLAY, app.packageName))
+            } else {
+                emptyList()
+            }
+            val refs = if (app.installer in PLAY_INSTALLERS) fromPlay + fromRepos else fromRepos + fromPlay
+            if (refs.isEmpty()) null else ImportItem(app.packageName, app.label, refs)
+        }
+        ImportState(loading = false, items = items, notes = notes)
+    }
+
+    fun closeImport() {
+        importJob?.cancel()
+        importState.value = null
+    }
+
+    /** Ticks or unticks a package; a null [ref] unticks. */
+    fun selectImport(packageName: String, ref: AppRef?) = importState.update { state ->
+        state?.copy(selected = if (ref == null) state.selected - packageName else state.selected + (packageName to ref))
+    }
+
+    fun selectAllImports(all: Boolean) = importState.update { state ->
+        state?.copy(
+            selected = if (all) {
+                state.items.associate { it.packageName to (state.selected[it.packageName] ?: it.refs.first().second) }
+            } else {
+                emptyMap()
+            },
+        )
+    }
+
+    fun confirmImport() {
+        val state = importState.value ?: return
+        state.items.forEach { item ->
+            val ref = state.selected[item.packageName] ?: return@forEach
+            container.tracked.add(TrackedApp(ref, item.label, item.packageName))
+        }
+        closeImport()
+        requestOpenApps()
+        checkAll()
+    }
 
     fun setExcluded(app: TrackedApp, excluded: Boolean) =
         container.tracked.update(app.ref.key) { it.copy(excluded = excluded) }
@@ -244,27 +394,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun track(result: SearchResult): TrackedApp {
-        container.tracked.add(TrackedApp(result.ref, result.title, result.packageName))
-        return requireNotNull(container.tracked.find(result.ref.key))
-    }
-
-    fun add(result: SearchResult) {
-        val app = track(result)
-        check(app.ref)
-        container.report("Added ${result.title}")
-    }
-
-    fun installResult(result: SearchResult) = install(track(result))
-
     /** Installs from an app page, adding the app to "My apps" first. */
     fun installFromPage(app: TrackedApp) {
         container.tracked.add(app)
         install(app)
     }
 
-    /** Returns false when the text is not a usable HTTPS link or the filter is invalid. */
-    fun addLink(url: String, filter: String): Boolean {
+    fun addFromPage(app: TrackedApp) {
+        container.tracked.add(app)
+        container.report("Added ${app.title}")
+    }
+
+    /** Opens the page for a pasted link. Returns false when the link or filter cannot be used. */
+    fun openLink(url: String, filter: String): Boolean {
         if (filter.isNotBlank() && runCatching { Regex(filter) }.isFailure) {
             container.report("The file filter is not a valid regular expression")
             return false
@@ -274,17 +416,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             container.report("Paste a full https:// link")
             return false
         }
+        // A newly typed filter replaces the saved one.
+        if (ref.filter != null && container.tracked.find(ref.key) != null) {
+            container.tracked.update(ref.key) { it.copy(ref = ref) }
+        }
         val title = when (ref.source) {
             SourceType.DIRECT -> Links.fileName(ref.id)
             else -> ref.id.substringAfterLast('/')
         }
-        add(SearchResult(ref, title, ref.id, ref.id.takeIf { ref.source == SourceType.PLAY || ref.source == SourceType.FDROID }))
+        val packageName = ref.id.takeIf { ref.source == SourceType.PLAY || ref.source == SourceType.FDROID }
+        open(SearchResult(ref, title, ref.id, packageName))
         return true
     }
 
-    fun check(ref: AppRef) = task(ref.key, "Checking") { container.check(ref) }
+    fun check(app: TrackedApp) = task(app.ref.key, CHECKING) {
+        container.check(app.ref)
+        val updated = container.tracked.find(app.ref.key) ?: return@task
+        container.report("${updated.title}: ${status(updated).label}")
+    }
 
     fun checkAll() = TaskService.start(getApplication(), TaskService.ACTION_CHECK, manual = true)
+
+    /** Queues every available update; Android still asks to confirm each one. */
+    fun updateAll() = container.tracked.apps.value
+        .filter { status(it) == UpdateStatus.UPDATE_AVAILABLE }
+        .forEach(::install)
 
     fun install(app: TrackedApp) = TaskService.start(getApplication(), TaskService.ACTION_INSTALL, app.ref.key)
 
@@ -293,6 +449,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun remove(app: TrackedApp) {
         if (app.ref.key in container.queue.keys.value) cancelInstall(app) else container.deleteDownloads(app.ref.key)
         container.tracked.remove(app.ref.key)
+        // An open page keeps showing the app.
+        container.viewed[app.ref.key] = app
+        detailState.update { if (it?.app?.ref?.key == app.ref.key) it.copy(app = app) else it }
+        container.report("Removed ${app.title}")
     }
 
     fun linkPackage(app: TrackedApp, packageName: String) {
@@ -384,6 +544,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     companion object {
         const val CHECK_ALL = AppContainer.CHECK_ALL
         const val PLAY = "play-account"
+        const val BACKUP = "backup"
+        const val CHECKING = "Checking"
+        private const val MAX_BACKUP_BYTES = 4 * 1024 * 1024
+        private val PLAY_INSTALLERS = setOf("com.android.vending", "com.aurora.store")
         private const val GITHUB_CLIENT_ID = "github.client"
     }
 }

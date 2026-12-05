@@ -112,6 +112,16 @@ class PlaySource(
         }
     }
 
+    /** Which of [packages] Google Play knows. Empty when not signed in. */
+    suspend fun known(packages: List<String>): Set<String> {
+        if (!isSignedIn) return emptySet()
+        return packages.chunked(20).flatMap { group ->
+            withAuth { auth ->
+                AppDetailsHelper(auth).getAppByPackageName(group).filter { it.versionCode > 0 }.map { it.packageName }
+            }
+        }.toSet()
+    }
+
     override suspend fun latest(ref: AppRef): Release = withAuth { auth ->
         val app = AppDetailsHelper(auth).getAppByPackageName(ref.id)
         check(app.versionCode > 0) { "Google Play returned no version for ${ref.id}" }

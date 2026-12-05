@@ -164,8 +164,8 @@ class GitHubSource(
     override suspend fun resolveChoice(ref: AppRef, choice: String?): Release {
         if (choice == null) return resolve(ref)
         val name = Links.fileName(choice)
-        val tag = choice.substringBeforeLast('/').substringAfterLast('/')
-        return Release(versionName = tag, marker = choice, files = listOf(RemoteFile(name, choice)))
+        val tag = GitHubParser.tagOfDownload(choice)
+        return Release(versionName = tag, marker = tag, files = listOf(RemoteFile(name, choice)))
     }
 
     private suspend fun fromWeb(ref: AppRef): Release? = try {
