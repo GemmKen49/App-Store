@@ -52,6 +52,8 @@ data class TrackedApp(
     val latestMarker: String? = null,
     val latestVersionName: String? = null,
     val latestVersionCode: Long? = null,
+    /** Skipped by the nightly check. */
+    val excluded: Boolean = false,
 )
 
 data class InstalledInfo(val versionName: String, val versionCode: Long)

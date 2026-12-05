@@ -87,7 +87,7 @@ class Http {
         return source.buffer.readUtf8()
     }
 
-    data class Head(val contentType: String, val fingerprint: String)
+    data class Head(val contentType: String, val fingerprint: String, val length: Long?)
 
     suspend fun head(url: String): Head = withContext(Dispatchers.IO) {
         execute(request(url, emptyMap()).head().build()).use { response ->
@@ -96,7 +96,11 @@ class Http {
                 response.header("Last-Modified"),
                 response.header("Content-Length"),
             )
-            Head(response.header("Content-Type").orEmpty(), parts.joinToString("|"))
+            Head(
+                response.header("Content-Type").orEmpty(),
+                parts.joinToString("|"),
+                response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 },
+            )
         }
     }
 
@@ -106,7 +110,7 @@ class Http {
         target: File,
         sha256: String? = null,
         sameFileAssured: Boolean = false,
-        onProgress: (Int) -> Unit = {},
+        onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
     ): Unit = withContext(Dispatchers.IO) {
         ResumableDownload.run(
             target = target,

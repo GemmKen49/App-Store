@@ -1,13 +1,18 @@
 package com.personal.omnistore.data
 
 import com.google.gson.Gson
+import com.personal.omnistore.core.AppDetails
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.GitHubLimits
 import com.personal.omnistore.core.GitHubParser
 import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.HttpException
+import com.personal.omnistore.core.Links
+import com.personal.omnistore.core.ManualOption
 import com.personal.omnistore.core.Release
+import com.personal.omnistore.core.RemoteFile
 import com.personal.omnistore.core.SearchResult
+import com.personal.omnistore.core.TextFormat
 import java.io.File
 import java.io.IOException
 import java.net.URLDecoder
@@ -98,15 +103,69 @@ class GitHubSource(
         return GitHubParser.searchResults(json)
     }
 
+    private fun releasesUrl(ref: AppRef) = "$API/repos/${ref.id}/releases?per_page=15"
+
     override suspend fun latest(ref: AppRef): Release {
         val json = try {
-            api("$API/repos/${ref.id}/releases?per_page=15", isSearch = false)
+            api(releasesUrl(ref), isSearch = false)
         } catch (limit: RateLimited) {
             fromWeb(ref)?.let { return it }
             limit.stale ?: throw limit
         }
         return GitHubParser.latestRelease(json, abis, ref.filter)
             ?: error("No stable release with a compatible APK in ${ref.id}")
+    }
+
+    private suspend fun cachedApi(url: String): String = try {
+        api(url, isSearch = false)
+    } catch (limit: RateLimited) {
+        limit.stale ?: throw limit
+    }
+
+    private suspend fun <T> optional(block: suspend () -> T): T? = try {
+        block()
+    } catch (error: CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
+
+    override suspend fun details(ref: AppRef): AppDetails {
+        val info = optional { GitHubParser.repoInfo(cachedApi("$API/repos/${ref.id}")) }
+        val readme = optional { GitHubParser.readme(cachedApi("$API/repos/${ref.id}/readme")) }
+            ?: optional { http.text("https://raw.githubusercontent.com/${ref.id}/HEAD/README.md") }
+        val releases = optional { cachedApi(releasesUrl(ref)) }
+        val release = releases?.let { GitHubParser.latestRelease(it, abis, ref.filter) } ?: optional { latest(ref) }
+        val notes = if (releases != null && release != null) {
+            GitHubParser.releaseNotes(releases, release.versionName)
+        } else {
+            null
+        }
+        val description = listOfNotNull(info?.description, readme?.let(TextFormat::plain))
+            .filter { it.isNotBlank() }
+            .joinToString("\n\n")
+        return AppDetails(
+            title = info?.name ?: ref.id.substringAfter('/'),
+            developer = info?.owner ?: ref.id.substringBefore('/'),
+            description = description.takeIf { it.isNotBlank() }?.let(TextFormat::shorten),
+            changelog = notes?.let(TextFormat::plain),
+            iconUrl = info?.avatar,
+            screenshots = readme
+                ?.let { TextFormat.readmeImages(it, "https://raw.githubusercontent.com/${ref.id}/HEAD/") }
+                .orEmpty(),
+            versionName = release?.versionName,
+            size = release?.files?.firstOrNull()?.size,
+        )
+    }
+
+    override suspend fun manualOptions(ref: AppRef): List<ManualOption> =
+        GitHubParser.apkOptions(cachedApi(releasesUrl(ref)))
+
+    override suspend fun resolveChoice(ref: AppRef, choice: String?): Release {
+        if (choice == null) return resolve(ref)
+        val name = Links.fileName(choice)
+        val tag = choice.substringBeforeLast('/').substringAfterLast('/')
+        return Release(versionName = tag, marker = choice, files = listOf(RemoteFile(name, choice)))
     }
 
     private suspend fun fromWeb(ref: AppRef): Release? = try {

@@ -60,6 +60,16 @@ If the push step is refused, set **Settings → Actions → General → Workflow
 - A plain link you linked to an already installed app shows updates only after OmniStore has
   installed it once.
 
+## App pages
+
+Tap an app in Search or My apps for its page: uninstall, install or update, changelog, previews
+and description. "Share" sends the app's link. The menu has manual download (saves the APK to
+Download/OmniStore without installing) and Android's app info for installed apps. The switch
+"Include in the nightly check" skips an app at night; "Check now" still includes it.
+GitHub previews are the pictures found in the project's README; very long READMEs are shortened.
+In the picture viewer: tap hides the controls, pinch or double tap zooms, "Download" saves to
+Pictures/OmniStore. Direct links have no changelog, description or previews.
+
 ## GitHub sign-in
 
 Either create a token at <https://github.com/settings/tokens/new> with no scopes and paste it, or

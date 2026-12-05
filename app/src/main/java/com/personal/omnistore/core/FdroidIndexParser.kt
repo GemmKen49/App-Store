@@ -1,5 +1,6 @@
 package com.personal.omnistore.core
 
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.google.gson.stream.JsonReader
@@ -14,6 +15,11 @@ data class FdroidApp(
     val apkPath: String,
     val sha256: String,
     val size: Long,
+    val description: String = "",
+    val whatsNew: String = "",
+    val author: String = "",
+    val iconPath: String = "",
+    val screenshotPaths: List<String> = emptyList(),
 )
 
 data class FdroidEntry(val timestamp: Long, val indexPath: String, val sha256: String)
@@ -71,6 +77,15 @@ object FdroidIndexParser {
             apkPath = file.string("name") ?: return null,
             sha256 = file.string("sha256") ?: return null,
             size = file.long("size") ?: 0L,
+            description = localized(metadata?.obj("description")).orEmpty(),
+            whatsNew = localized(best.obj("whatsNew")).orEmpty(),
+            author = metadata?.string("authorName").orEmpty(),
+            iconPath = localizedValue(metadata?.obj("icon"))?.takeIf { it.isJsonObject }
+                ?.asJsonObject?.string("name").orEmpty(),
+            screenshotPaths = localizedValue(metadata?.obj("screenshots")?.obj("phone"))
+                ?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { it.asJsonObject.string("name") }
+                .orEmpty(),
         )
     }
 
@@ -83,6 +98,9 @@ object FdroidIndexParser {
         return native.isEmpty() || native.any { it in deviceAbis }
     }
 
+    private fun localizedValue(map: JsonObject?): JsonElement? =
+        map?.let { it.get("en-US") ?: it.entrySet().firstOrNull()?.value }
+
     private fun localized(map: JsonObject?): String? =
-        map?.let { it.string("en-US") ?: it.entrySet().firstOrNull()?.value?.asString }
+        localizedValue(map)?.takeIf { it.isJsonPrimitive }?.asString
 }

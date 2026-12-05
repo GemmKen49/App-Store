@@ -48,6 +48,18 @@ object Links {
             .toList()
     }
 
+    /** The public page for an app, used for sharing. */
+    fun shareLink(ref: AppRef): String = when (ref.source) {
+        SourceType.GITHUB -> "https://github.com/${ref.id}"
+        SourceType.PLAY -> "https://play.google.com/store/apps/details?id=${ref.id}"
+        SourceType.DIRECT -> ref.id
+        SourceType.FDROID -> when (ref.repoUrl) {
+            FDROID_REPO -> "https://f-droid.org/packages/${ref.id}/"
+            IZZY_REPO -> "https://apt.izzysoft.de/fdroid/index/apk/${ref.id}"
+            else -> "${ref.id} in ${ref.repoUrl}"
+        }
+    }
+
     fun fileName(url: String): String =
         runCatching { URI(url).path.substringAfterLast('/') }.getOrNull()?.takeIf { it.isNotBlank() } ?: "download.apk"
 

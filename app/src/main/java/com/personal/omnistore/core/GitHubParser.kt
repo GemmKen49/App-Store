@@ -34,6 +34,39 @@ object GitHubParser {
         return Release(versionName = tag, marker = tag, files = listOf(RemoteFile(Links.fileName(url), url)))
     }
 
+    data class RepoInfo(val name: String?, val description: String?, val owner: String?, val avatar: String?)
+
+    fun repoInfo(json: String): RepoInfo {
+        val repo = JsonParser.parseString(json).asJsonObject
+        val owner = repo.obj("owner")
+        return RepoInfo(repo.string("name"), repo.string("description"), owner?.string("login"), owner?.string("avatar_url"))
+    }
+
+    fun releaseNotes(json: String, tag: String): String? = JsonParser.parseString(json).asJsonArray
+        .map { it.asJsonObject }
+        .firstOrNull { it.string("tag_name") == tag }
+        ?.string("body")
+        ?.takeIf { it.isNotBlank() }
+
+    /** Every APK in the listed releases, including pre-releases, for manual download. */
+    fun apkOptions(json: String): List<ManualOption> = JsonParser.parseString(json).asJsonArray
+        .map { it.asJsonObject }
+        .filterNot { it.flag("draft") }
+        .flatMap { release ->
+            val tag = release.string("tag_name").orEmpty()
+            val label = if (release.flag("prerelease")) "$tag (pre-release)" else tag
+            release.array("assets")?.map { it.asJsonObject }.orEmpty().mapNotNull { asset ->
+                val name = asset.string("name") ?: return@mapNotNull null
+                val url = asset.string("browser_download_url") ?: return@mapNotNull null
+                if (!name.endsWith(".apk", ignoreCase = true)) return@mapNotNull null
+                ManualOption("$label · $name", asset.long("size"), url)
+            }
+        }
+
+    /** Decodes the file returned by the repository readme endpoint. */
+    fun readme(json: String): String? = JsonParser.parseString(json).asJsonObject.string("content")
+        ?.let { String(java.util.Base64.getMimeDecoder().decode(it), Charsets.UTF_8) }
+
     fun searchResults(json: String): List<SearchResult> =
         JsonParser.parseString(json).asJsonObject.array("items")?.mapNotNull { element ->
             val repo = element.asJsonObject

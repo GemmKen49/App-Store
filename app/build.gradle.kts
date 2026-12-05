@@ -68,6 +68,7 @@ dependencies {
     implementation(libs.okhttp)
     implementation(libs.gson)
     implementation(libs.gplayapi)
+    implementation(libs.coil.compose)
 
     testImplementation(libs.junit)
 }

@@ -5,9 +5,13 @@ import com.aurora.gplayapi.data.models.File as PlayFile
 import com.aurora.gplayapi.helpers.AppDetailsHelper
 import com.aurora.gplayapi.helpers.AuthHelper
 import com.aurora.gplayapi.helpers.PurchaseHelper
+import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.personal.omnistore.core.AppDetails
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Links
+import com.personal.omnistore.core.PlayDetails
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.RemoteFile
 import com.personal.omnistore.core.SearchResult
@@ -120,8 +124,24 @@ class PlaySource(
         )
     }
 
-    override suspend fun resolve(ref: AppRef): Release {
-        val release = latest(ref)
+    override suspend fun details(ref: AppRef): AppDetails = withAuth { auth ->
+        val app = AppDetailsHelper(auth).getAppByPackageName(ref.id)
+        // Converted to JSON so a field the library names differently only hides that section.
+        val record = runCatching { Gson().toJsonTree(app).asJsonObject }.getOrElse { JsonObject() }
+        PlayDetails.parse(record, app.displayName.ifBlank { ref.id }, ref.id, app.versionName)
+    }
+
+    /** Play only serves what is asked for by number, so older versions need their version code. */
+    override suspend fun resolveChoice(ref: AppRef, choice: String?): Release {
+        val newest = latest(ref)
+        val code = choice?.toLongOrNull() ?: requireNotNull(newest.versionCode)
+        val name = if (code == newest.versionCode) newest.versionName else code.toString()
+        return withFiles(ref, newest.copy(versionName = name, versionCode = code, marker = code.toString()))
+    }
+
+    override suspend fun resolve(ref: AppRef): Release = withFiles(ref, latest(ref))
+
+    private suspend fun withFiles(ref: AppRef, release: Release): Release {
         val files = withAuth { auth ->
             PurchaseHelper(auth)
                 .purchase(ref.id, requireNotNull(release.versionCode).toInt(), release.offerType)

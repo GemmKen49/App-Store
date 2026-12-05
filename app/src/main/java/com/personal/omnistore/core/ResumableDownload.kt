@@ -47,7 +47,7 @@ object ResumableDownload {
         sameFileAssured: Boolean,
         open: (Map<String, String>) -> Reply,
         checkCancelled: () -> Unit = {},
-        onProgress: (Int) -> Unit = {},
+        onProgress: (done: Long, total: Long) -> Unit = { _, _ -> },
     ) {
         if (target.exists()) {
             if (sha256 == null || Hashes.sha256(target).equals(sha256, ignoreCase = true)) return
@@ -101,7 +101,7 @@ object ResumableDownload {
                 meta.writeText("$total\n${validator.orEmpty()}")
 
                 var done = have
-                var lastPercent = -1
+                onProgress(done, total)
                 FileOutputStream(part, append).use { output ->
                     val buffer = ByteArray(64 * 1024)
                     while (true) {
@@ -110,13 +110,7 @@ object ResumableDownload {
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         done += read
-                        if (total > 0) {
-                            val percent = (done * 100 / total).toInt()
-                            if (percent != lastPercent) {
-                                lastPercent = percent
-                                onProgress(percent)
-                            }
-                        }
+                        onProgress(done, total)
                     }
                 }
                 if (total > 0 && done < total) throw IOException("The connection closed early")

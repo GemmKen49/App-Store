@@ -2,6 +2,7 @@ package com.personal.omnistore.data
 
 import com.google.gson.Gson
 import com.google.gson.reflect.TypeToken
+import com.personal.omnistore.core.AppDetails
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.FdroidApp
 import com.personal.omnistore.core.FdroidIndexParser
@@ -12,6 +13,7 @@ import com.personal.omnistore.core.ResumableDownload
 import com.personal.omnistore.core.SearchResult
 import com.personal.omnistore.core.SignedEntry
 import com.personal.omnistore.core.SourceType
+import com.personal.omnistore.core.TextFormat
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
@@ -32,7 +34,12 @@ class FdroidSource(
     private val mutex = Mutex()
     private val gson = Gson()
 
-    private fun cacheFile(url: String) = File(directory, Hashes.sha256(url.toByteArray()) + ".json")
+    // The suffix changes whenever the saved fields change, so old caches are rebuilt.
+    private fun cacheFile(url: String): File {
+        val name = Hashes.sha256(url.toByteArray())
+        File(directory, "$name.json").delete()
+        return File(directory, "$name.v2.json")
+    }
 
     private fun readCache(url: String): Cache? = memory[url] ?: runCatching {
         cacheFile(url).reader().use { gson.fromJson<Cache>(it, object : TypeToken<Cache>() {}.type) }
@@ -148,6 +155,25 @@ class FdroidSource(
             files = listOf(
                 RemoteFile("${app.packageName}.apk", "$url/${app.apkPath.trimStart('/')}", app.sha256, app.size),
             ),
+        )
+    }
+
+    override suspend fun details(ref: AppRef): AppDetails {
+        val url = requireNotNull(ref.repoUrl) { "Missing repository" }
+        val app = apps(url).firstOrNull { it.packageName == ref.id }
+            ?: error("${ref.id} has no compatible version in this repository")
+        fun address(path: String) = "$url/${path.trimStart('/')}"
+        return AppDetails(
+            title = app.name,
+            packageName = app.packageName,
+            developer = app.author.takeIf { it.isNotBlank() },
+            description = listOf(app.summary, TextFormat.plain(app.description))
+                .filter { it.isNotBlank() }.joinToString("\n\n").takeIf { it.isNotBlank() },
+            changelog = TextFormat.plain(app.whatsNew).takeIf { it.isNotBlank() },
+            iconUrl = app.iconPath.takeIf { it.isNotBlank() }?.let(::address),
+            screenshots = app.screenshotPaths.map(::address),
+            versionName = app.versionName,
+            size = app.size.takeIf { it > 0 },
         )
     }
 

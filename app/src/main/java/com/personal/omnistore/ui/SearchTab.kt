@@ -1,5 +1,6 @@
 package com.personal.omnistore.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -78,7 +79,7 @@ fun SearchTab(viewModel: MainViewModel) {
 
 @Composable
 private fun ResultCard(result: SearchResult, progress: String?, viewModel: MainViewModel) {
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth().clickable { viewModel.open(result) }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(result.title, style = MaterialTheme.typography.titleMedium)
             Text(result.subtitle, maxLines = 3, overflow = TextOverflow.Ellipsis)

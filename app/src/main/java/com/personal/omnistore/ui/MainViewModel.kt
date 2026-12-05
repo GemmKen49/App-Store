@@ -6,10 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.personal.omnistore.AppContainer
 import com.personal.omnistore.OmniApp
 import com.personal.omnistore.background.TaskService
+import com.personal.omnistore.core.AppDetails
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.Links
+import com.personal.omnistore.core.ManualOption
 import com.personal.omnistore.core.SearchResult
 import com.personal.omnistore.core.SourceType
 import com.personal.omnistore.core.TrackedApp
@@ -19,11 +21,25 @@ import com.personal.omnistore.data.FdroidRepo
 import com.personal.omnistore.data.GitHubAuth
 import com.personal.omnistore.data.GitHubSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class DetailState(
+    /** The app as shown; for apps not in "My apps" this is a temporary record. */
+    val app: TrackedApp,
+    val loading: Boolean = true,
+    val details: AppDetails? = null,
+    val error: String? = null,
+    /** Non-null while the manual download dialog is open; empty while its list loads. */
+    val manual: List<ManualOption>? = null,
+    val manualLoading: Boolean = false,
+)
 
 data class SearchState(
     val source: SourceType = SourceType.GITHUB,
@@ -81,6 +97,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val githubClientId: String get() = container.secrets.get(GITHUB_CLIENT_ID).orEmpty()
 
     private var githubJob: Job? = null
+
+    val fractions = container.fractions
+
+    private val detailState = MutableStateFlow<DetailState?>(null)
+    val detail: StateFlow<DetailState?> = detailState.asStateFlow()
+    private var detailJob: Job? = null
+
+    fun open(result: SearchResult) {
+        open(container.tracked.find(result.ref.key) ?: TrackedApp(result.ref, result.title, result.packageName))
+    }
+
+    fun open(app: TrackedApp) {
+        val key = app.ref.key
+        if (container.tracked.find(key) == null) container.viewed[key] = app
+        detailJob?.cancel()
+        detailState.value = DetailState(app)
+        detailJob = viewModelScope.launch {
+            var failure: String? = null
+            suspend fun <T> attempt(block: suspend () -> T): T? = try {
+                block()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                failure = describe(error)
+                null
+            }
+            val source = container.source(app.ref.source)
+            // Off the main thread, because tidying a long description takes a moment.
+            val details = attempt { withContext(Dispatchers.Default) { source.details(app.ref) } }
+            val release = attempt { source.latest(app.ref) }
+            var current = container.appFor(key) ?: app
+            current = current.copy(
+                title = details?.title?.takeIf { app.ref.source != SourceType.DIRECT } ?: current.title,
+                packageName = details?.packageName ?: release?.packageName ?: current.packageName,
+                latestMarker = release?.marker ?: current.latestMarker,
+                latestVersionName = release?.versionName ?: current.latestVersionName,
+                latestVersionCode = release?.versionCode ?: current.latestVersionCode,
+            )
+            if (container.tracked.find(key) != null) {
+                container.tracked.update(key) {
+                    it.copy(
+                        packageName = current.packageName,
+                        latestMarker = current.latestMarker,
+                        latestVersionName = current.latestVersionName,
+                        latestVersionCode = current.latestVersionCode,
+                    )
+                }
+            } else {
+                container.viewed[key] = current
+            }
+            detailState.update { it?.copy(app = current, loading = false, details = details, error = failure) }
+        }
+    }
+
+    fun closeDetail() {
+        detailJob?.cancel()
+        detailState.value = null
+    }
+
+    fun openManualDownload() {
+        val app = detailState.value?.app ?: return
+        detailState.update { it?.copy(manual = emptyList(), manualLoading = true) }
+        viewModelScope.launch {
+            val options = try {
+                container.source(app.ref.source).manualOptions(app.ref)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                container.report(describe(error))
+                emptyList()
+            }
+            detailState.update {
+                if (it?.app?.ref == app.ref && it.manual != null) it.copy(manual = options, manualLoading = false) else it
+            }
+        }
+    }
+
+    fun closeManualDownload() = detailState.update { it?.copy(manual = null, manualLoading = false) }
+
+    fun download(app: TrackedApp, choice: String?) {
+        if (container.tracked.find(app.ref.key) == null) container.viewed[app.ref.key] = app
+        TaskService.start(getApplication(), TaskService.ACTION_SAVE, app.ref.key, choice)
+        closeManualDownload()
+    }
+
+    fun cancelDownload(app: TrackedApp) =
+        TaskService.start(getApplication(), TaskService.ACTION_CANCEL_SAVE, app.ref.key)
+
+    fun setExcluded(app: TrackedApp, excluded: Boolean) =
+        container.tracked.update(app.ref.key) { it.copy(excluded = excluded) }
+
+    fun saveImage(url: String) = task("image:$url", "Saving picture") { container.saveImage(url) }
+
+    fun installedIcon(packageName: String) =
+        runCatching { getApplication<Application>().packageManager.getApplicationIcon(packageName) }.getOrNull()
+
+    fun isInstalled(packageName: String?) = packageName?.let(container.installed::info) != null
 
     fun dismissMessage() = container.report(null)
 
@@ -144,6 +257,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun installResult(result: SearchResult) = install(track(result))
 
+    /** Installs from an app page, adding the app to "My apps" first. */
+    fun installFromPage(app: TrackedApp) {
+        container.tracked.add(app)
+        install(app)
+    }
+
     /** Returns false when the text is not a usable HTTPS link or the filter is invalid. */
     fun addLink(url: String, filter: String): Boolean {
         if (filter.isNotBlank() && runCatching { Regex(filter) }.isFailure) {
@@ -165,7 +284,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun check(ref: AppRef) = task(ref.key, "Checking") { container.check(ref) }
 
-    fun checkAll() = TaskService.start(getApplication(), TaskService.ACTION_CHECK)
+    fun checkAll() = TaskService.start(getApplication(), TaskService.ACTION_CHECK, manual = true)
 
     fun install(app: TrackedApp) = TaskService.start(getApplication(), TaskService.ACTION_INSTALL, app.ref.key)
 

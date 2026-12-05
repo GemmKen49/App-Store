@@ -1,5 +1,6 @@
 package com.personal.omnistore.data
 
+import com.personal.omnistore.core.AppDetails
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.Links
 import com.personal.omnistore.core.Release
@@ -9,6 +10,13 @@ import com.personal.omnistore.core.SearchResult
 /** A direct APK link, or a web page that lists APK links. */
 class DirectSource(private val http: Http, private val abis: List<String>) : AppSource {
     override suspend fun search(query: String): List<SearchResult> = emptyList()
+
+    override suspend fun details(ref: AppRef): AppDetails {
+        val release = latest(ref)
+        val file = release.files.first()
+        val size = runCatching { http.head(file.url).length }.getOrNull()
+        return AppDetails(title = Links.fileName(file.url), versionName = release.versionName, size = size)
+    }
 
     override suspend fun latest(ref: AppRef): Release {
         val isApkPath = ref.id.substringBefore('?').endsWith(".apk", ignoreCase = true)

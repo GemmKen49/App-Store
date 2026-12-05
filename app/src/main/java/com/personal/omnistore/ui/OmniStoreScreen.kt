@@ -1,6 +1,7 @@
 package com.personal.omnistore.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -39,39 +40,48 @@ fun OmniStoreScreen(viewModel: MainViewModel) {
     LaunchedEffect(openApps) {
         if (openApps) {
             tab = Tab.APPS
+            // Opening "My apps" from a notification also leaves any open app page.
+            viewModel.closeDetail()
             viewModel.requestOpenApps(false)
         }
     }
 
-    Scaffold(
-        bottomBar = {
-            NavigationBar {
-                Tab.entries.forEach { item ->
-                    NavigationBarItem(
-                        selected = tab == item,
-                        onClick = { tab = item },
-                        icon = { Text(item.symbol) },
-                        label = { Text(item.label) },
-                    )
+    val detail by viewModel.detail.collectAsStateWithLifecycle()
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            bottomBar = {
+                NavigationBar {
+                    Tab.entries.forEach { item ->
+                        NavigationBarItem(
+                            selected = tab == item,
+                            onClick = { tab = item },
+                            icon = { Text(item.symbol) },
+                            label = { Text(item.label) },
+                        )
+                    }
+                }
+            },
+            snackbarHost = { MessageBar(message, viewModel) },
+        ) { insets ->
+            Column(Modifier.fillMaxSize().padding(insets)) {
+                when (tab) {
+                    Tab.SEARCH -> SearchTab(viewModel)
+                    Tab.APPS -> AppsTab(viewModel)
+                    Tab.LINK -> LinkTab(viewModel)
+                    Tab.SETTINGS -> SettingsTab(viewModel)
                 }
             }
-        },
-        snackbarHost = {
-            message?.let { text ->
-                Snackbar(
-                    modifier = Modifier.padding(12.dp),
-                    action = { TextButton(onClick = viewModel::dismissMessage) { Text("OK") } },
-                ) { Text(text) }
-            }
-        },
-    ) { insets ->
-        Column(Modifier.fillMaxSize().padding(insets)) {
-            when (tab) {
-                Tab.SEARCH -> SearchTab(viewModel)
-                Tab.APPS -> AppsTab(viewModel)
-                Tab.LINK -> LinkTab(viewModel)
-                Tab.SETTINGS -> SettingsTab(viewModel)
-            }
         }
+        detail?.let { DetailScreen(it, viewModel) }
+    }
+}
+
+@Composable
+internal fun MessageBar(message: String?, viewModel: MainViewModel) {
+    message?.let { text ->
+        Snackbar(
+            modifier = Modifier.padding(12.dp),
+            action = { TextButton(onClick = viewModel::dismissMessage) { Text("OK") } },
+        ) { Text(text) }
     }
 }

@@ -1,5 +1,6 @@
 package com.personal.omnistore.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -65,11 +66,12 @@ private fun TrackedCard(
     viewModel: MainViewModel,
 ) {
     var linking by remember { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth().clickable { viewModel.open(app) }) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(app.title, style = MaterialTheme.typography.titleMedium)
             Text("${app.ref.source.label} · ${app.packageName ?: app.ref.id}")
             Text(status.label, color = MaterialTheme.colorScheme.primary)
+            if (app.excluded) Text("Skipped by the nightly check")
             installedVersion?.let { Text("Installed: $it") }
             app.latestVersionName?.let { Text("Latest: $it") }
             if (progress != null) {

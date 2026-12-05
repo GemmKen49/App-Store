@@ -190,5 +190,58 @@ class CoreTest {
         assertEquals(at(6, 2), Schedule.nextRun(at(6, 1, 10), zone, at(5, 1, 2), at(6, 2)))
     }
 
+    @Test
+    fun turnsMarkupIntoPlainText() {
+        val text = TextFormat.plain(
+            "## New\n- **Fast** [docs](https://a.com/d)\n![x](https://a.com/x.png)<p>Hi <a href=\"https://b.com\">site</a></p>",
+        )
+        assertEquals("New\n• Fast docs (https://a.com/d)\nHi site (https://b.com)", text)
+        val links = TextFormat.links(text).map { it.url }
+        assertEquals(listOf("https://a.com/d", "https://b.com"), links)
+        assertEquals("https://e.com/a_(b)", TextFormat.links("see https://e.com/a_(b).").single().url)
+    }
+
+    @Test
+    fun findsReadmePictures() {
+        val readme = """![build](https://img.shields.io/x) ![a](docs/a.png)
+            <img width="200" src="https://github.com/o/r/blob/main/b.jpg">"""
+        assertEquals(
+            listOf("https://raw.githubusercontent.com/o/r/HEAD/docs/a.png", "https://raw.githubusercontent.com/o/r/main/b.jpg"),
+            TextFormat.readmeImages(readme, "https://raw.githubusercontent.com/o/r/HEAD/"),
+        )
+    }
+
+    @Test
+    fun measuresSpeedAndTimeLeft() {
+        val meter = SpeedMeter()
+        meter.update(0, 10_000_000, 0)
+        assertNull(meter.update(100, 10_000_000, 100))
+        val sample = requireNotNull(meter.update(2_000_000, 10_000_000, 1000))
+        assertEquals(2_000_000L, sample.bytesPerSecond)
+        assertEquals(4L, sample.secondsLeft)
+        assertEquals("20% · 1.9 MB of 9.5 MB · 1.9 MB/s · 4s left", sample.describe())
+    }
+
+    @Test
+    fun readsDetailsFromEachFormat() {
+        val releases = """[{"tag_name":"v2","body":"Fixed","assets":[{"name":"a.apk","browser_download_url":"https://x/a.apk","size":3}]}]"""
+        assertEquals("Fixed", GitHubParser.releaseNotes(releases, "v2"))
+        assertEquals("v2 · a.apk", GitHubParser.apkOptions(releases).single().label)
+        assertEquals("hi", GitHubParser.readme("""{"content":"aGk=\n"}"""))
+        val index = """{"packages":{"a.b":{"metadata":{"icon":{"en-US":{"name":"/i.png"}},
+            "screenshots":{"phone":{"en-US":[{"name":"/s.png"}]}},"description":{"en-US":"D"}},
+            "versions":{"1":{"whatsNew":{"en-US":"W"},"file":{"name":"/a.apk","sha256":"h"},
+            "manifest":{"versionName":"1","versionCode":1}}}}}}"""
+        val app = FdroidIndexParser.parse(index.reader(), arm64, 30).single()
+        assertEquals(listOf("/s.png"), app.screenshotPaths)
+        assertEquals("/i.png", app.iconPath)
+        assertEquals("W", app.whatsNew)
+        val play = com.google.gson.JsonParser.parseString("""{"changes":"c","screenshots":[{"url":"https://p/1"}]}""")
+        val details = PlayDetails.parse(play.asJsonObject, "T", "a.b", "1")
+        assertEquals("c", details.changelog)
+        assertNull(details.description)
+        assertEquals(1, details.screenshots.size)
+    }
+
     private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()
 }

@@ -53,7 +53,9 @@ class TaskService : Service() {
                 install(key)
             }
             ACTION_CANCEL -> if (key != null) cancelInstall(key)
-            ACTION_CHECK -> check()
+            ACTION_CHECK -> check(intent?.getBooleanExtra(EXTRA_MANUAL, false) == true)
+            ACTION_SAVE -> if (key != null) save(key, intent?.getStringExtra(EXTRA_CHOICE))
+            ACTION_CANCEL_SAVE -> if (key != null) jobs[saveId(key)]?.cancel()
             ACTION_RESUME -> container.queue.keys.value.forEach(::install)
         }
         stopIfIdle()
@@ -137,10 +139,26 @@ class TaskService : Service() {
         }
     }
 
-    private fun check() = launchTask(AppContainer.CHECK_ALL) {
+    private fun save(key: String, choice: String?) {
+        val id = saveId(key)
+        launchTask(id) {
+            val app = container.appFor(key) ?: return@launchTask
+            try {
+                withContext(Dispatchers.IO) { container.save(app, choice, id) { progress(id, app.title, it) } }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                val text = "${app.title}: download failed. ${error.message ?: Errors.detail(error)}"
+                container.report(text)
+                container.notifications.installResult(id, text)
+            }
+        }
+    }
+
+    private fun check(manual: Boolean) = launchTask(AppContainer.CHECK_ALL) {
         try {
             withContext(Dispatchers.IO) {
-                container.runCheck { progress(AppContainer.CHECK_ALL, "Update check", it) }
+                container.runCheck(manual) { progress(AppContainer.CHECK_ALL, "Update check", it) }
             }
         } catch (error: CancellationException) {
             throw error
@@ -175,11 +193,27 @@ class TaskService : Service() {
         const val ACTION_CANCEL = "cancel"
         const val ACTION_CHECK = "check"
         const val ACTION_RESUME = "resume"
+        const val ACTION_SAVE = "save"
+        const val ACTION_CANCEL_SAVE = "cancel-save"
         private const val EXTRA_KEY = "key"
+        private const val EXTRA_CHOICE = "choice"
+        private const val EXTRA_MANUAL = "manual"
+
+        fun saveId(key: String) = "save:$key"
         private const val MAX_AWAKE_MS = 6 * 60 * 60 * 1000L
 
-        fun start(context: Context, action: String, key: String? = null) {
-            val intent = Intent(context, TaskService::class.java).setAction(action).putExtra(EXTRA_KEY, key)
+        fun start(
+            context: Context,
+            action: String,
+            key: String? = null,
+            choice: String? = null,
+            manual: Boolean = false,
+        ) {
+            val intent = Intent(context, TaskService::class.java)
+                .setAction(action)
+                .putExtra(EXTRA_KEY, key)
+                .putExtra(EXTRA_CHOICE, choice)
+                .putExtra(EXTRA_MANUAL, manual)
             val container = (context.applicationContext as OmniApp).container
             runCatching { context.startForegroundService(intent) }.onFailure {
                 container.scheduler.resumeLater()

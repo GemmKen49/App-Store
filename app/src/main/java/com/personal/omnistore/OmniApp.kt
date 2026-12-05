@@ -11,14 +11,17 @@ import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.Release
+import com.personal.omnistore.core.ResumableDownload
 import com.personal.omnistore.core.Retry
 import com.personal.omnistore.core.SourceType
+import com.personal.omnistore.core.SpeedMeter
 import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.core.UpdateStatus
 import com.personal.omnistore.core.Versions
 import com.personal.omnistore.data.AppSource
 import com.personal.omnistore.data.DeviceProperties
 import com.personal.omnistore.data.DirectSource
+import com.personal.omnistore.data.Exporter
 import com.personal.omnistore.data.FdroidSource
 import com.personal.omnistore.data.GitHubAuth
 import com.personal.omnistore.data.GitHubSource
@@ -32,14 +35,17 @@ import com.personal.omnistore.data.TrackedStore
 import com.personal.omnistore.install.ApkInstaller
 import com.personal.omnistore.install.InstalledApps
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 class OmniApp : Application() {
@@ -73,12 +79,24 @@ class AppContainer(context: Context) {
 
     fun setBusy(id: String, text: String?) {
         busyState.update { if (text == null) it - id else it + (id to text) }
+        if (text == null) fractionState.update { it - id }
     }
+
+    private val fractionState = MutableStateFlow<Map<String, Float>>(emptyMap())
+
+    /** How far each running download is, from 0 to 1. */
+    val fractions: StateFlow<Map<String, Float>> = fractionState.asStateFlow()
+
+    /** Apps opened or saved without being added to "My apps". */
+    val viewed = ConcurrentHashMap<String, TrackedApp>()
+
+    fun appFor(key: String): TrackedApp? = tracked.find(key) ?: viewed[key]
 
     val secrets = SecureStore(context)
     val tracked = TrackedStore(context)
     val repos = RepoStore(context)
     val installed = InstalledApps(context)
+    private val exporter = Exporter(context)
     private val installer = ApkInstaller(context)
 
     val github = GitHubSource(http, secrets, File(context.cacheDir, "github"), abis)
@@ -126,14 +144,66 @@ class AppContainer(context: Context) {
     suspend fun install(app: TrackedApp, onProgress: (String) -> Unit) {
         val ref = app.ref
         val folder = folder(ref.key)
+        withRetries(folder, onProgress) {
+            onProgress("Looking up the latest version")
+            val release = source(ref.source).resolve(ref)
+            val files = download(ref.key, ref, release, folder, onProgress)
+            handOver(app, release, files, onProgress)
+        }
+    }
+
+    /** Downloads without installing and copies the files to the phone's Download folder. */
+    suspend fun save(app: TrackedApp, choice: String?, taskId: String, onProgress: (String) -> Unit) {
+        val ref = app.ref
+        val folder = folder("save|${ref.key}|${choice.orEmpty()}")
+        withRetries(folder, onProgress) {
+            onProgress("Looking up the download")
+            val release = source(ref.source).resolveChoice(ref, choice)
+            val files = download(taskId, ref, release, folder, onProgress)
+            onProgress("Saving")
+            val saved = files.mapIndexed { index, file ->
+                val original = release.files[index].name.removeSuffix(".apk")
+                val name = "${app.title} ${release.versionName} $original".replace(Regex("[^A-Za-z0-9._ -]"), "_")
+                exporter.toDownloads(file, "${name.take(120)}.apk")
+            }
+            folder.deleteRecursively()
+            val text = if (saved.size == 1) "Saved to ${saved.first()}" else "Saved ${saved.size} APK parts to Download/OmniStore"
+            report(text)
+            notifications.installResult(taskId, text)
+        }
+    }
+
+    suspend fun saveImage(url: String) {
+        val file = File(downloads, "image-${Hashes.sha256(url.toByteArray()).take(16)}")
+        try {
+            http.download(url, file)
+            val (extension, type) = withContext(Dispatchers.IO) { imageType(file) }
+            val where = withContext(Dispatchers.IO) { exporter.toPictures(file, "${file.name}.$extension", type) }
+            report("Saved to $where")
+        } finally {
+            file.delete()
+            ResumableDownload.discard(file)
+        }
+    }
+
+    private fun imageType(file: File): Pair<String, String> {
+        val head = ByteArray(4)
+        file.inputStream().use { it.read(head) }
+        return when {
+            head[0] == 0x89.toByte() && head[1] == 'P'.code.toByte() -> "png" to "image/png"
+            head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte() -> "jpg" to "image/jpeg"
+            head[0] == 'R'.code.toByte() && head[1] == 'I'.code.toByte() -> "webp" to "image/webp"
+            head[0] == 'G'.code.toByte() && head[1] == 'I'.code.toByte() -> "gif" to "image/gif"
+            else -> throw IOException("That link is not a supported picture")
+        }
+    }
+
+    private suspend fun withRetries(folder: File, onProgress: (String) -> Unit, block: suspend () -> Unit) {
         var attempt = 0
         var bytesBefore = 0L
         while (true) {
             try {
-                onProgress("Looking up the latest version")
-                val release = source(ref.source).resolve(ref)
-                val files = download(ref, release, folder, onProgress)
-                handOver(app, release, files, onProgress)
+                block()
                 return
             } catch (error: CancellationException) {
                 throw error
@@ -154,6 +224,7 @@ class AppContainer(context: Context) {
     }
 
     private suspend fun download(
+        taskId: String,
         ref: AppRef,
         release: Release,
         folder: File,
@@ -165,11 +236,22 @@ class AppContainer(context: Context) {
         // A link without any server fingerprint may have changed, so finished files are fetched again.
         if (release.marker.endsWith("|")) folder.listFiles()?.filter { it.name.endsWith(".apk") }?.forEach { it.delete() }
         note.writeText(release.marker)
+        val sizes = release.files.map { it.size }
+        val wholeSize = if (sizes.all { it != null }) sizes.sumOf { it ?: 0L } else null
+        val meter = SpeedMeter()
+        var finished = 0L
         return release.files.mapIndexed { index, remote ->
             val target = File(folder, "$index-${Hashes.sha256(remote.name.toByteArray()).take(12)}.apk")
-            http.download(remote.url, target, remote.sha256, ref.source == SourceType.PLAY) { percent ->
-                onProgress("Downloading ${index + 1}/${release.files.size}: $percent%")
+            val part = if (release.files.size > 1) " ${index + 1}/${release.files.size}" else ""
+            http.download(remote.url, target, remote.sha256, ref.source == SourceType.PLAY) { done, total ->
+                val overall = if (wholeSize != null) finished + done else done
+                val size = wholeSize ?: total
+                meter.update(overall, size, System.nanoTime() / 1_000_000)?.let { sample ->
+                    sample.fraction?.let { value -> fractionState.update { it + (taskId to value) } }
+                    onProgress("Downloading$part: ${sample.describe()}")
+                }
             }
+            finished += target.length()
             target
         }
     }
@@ -193,6 +275,7 @@ class AppContainer(context: Context) {
                 latestVersionCode = release.versionCode,
             )
         }
+        fractionState.update { it - key }
         onProgress("Installing")
         val result = CompletableDeferred<Boolean>()
         installResults[key] = result
@@ -207,9 +290,10 @@ class AppContainer(context: Context) {
     }
 
     /** Checks every tracked app. Anything that failed for a passing reason is retried in an hour. */
-    suspend fun runCheck(onProgress: (String) -> Unit) {
+    suspend fun runCheck(includeExcluded: Boolean, onProgress: (String) -> Unit) {
         scheduler.checkStarted()
-        val apps = tracked.apps.value
+        fun wanted(app: TrackedApp) = includeExcluded || !app.excluded
+        val apps = tracked.apps.value.filter(::wanted)
         var retryable = 0
         val problems = mutableListOf<String>()
 
@@ -247,7 +331,7 @@ class AppContainer(context: Context) {
                 record(app.title, error)
             }
         }
-        val updates = tracked.apps.value.filter {
+        val updates = tracked.apps.value.filter(::wanted).filter {
             Versions.status(it, it.packageName?.let(installed::info)) == UpdateStatus.UPDATE_AVAILABLE
         }
         val summary = buildString {
