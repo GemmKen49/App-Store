@@ -1,0 +1,190 @@
+package com.personal.omnistore.background
+
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import com.personal.omnistore.AppContainer
+import com.personal.omnistore.OmniApp
+import com.personal.omnistore.core.Errors
+import com.personal.omnistore.core.Retry
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+/** Foreground service that keeps the app alive while it installs or checks for updates. */
+class TaskService : Service() {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** One install at a time, so confirmation prompts never pile up. */
+    private val installLock = Mutex()
+
+    /** Only touched on the main thread. */
+    private val jobs = mutableMapOf<String, Job>()
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private val container: AppContainer get() = (application as OmniApp).container
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!goForeground()) {
+            container.scheduler.resumeLater()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        keepAwake()
+        val key = intent?.getStringExtra(EXTRA_KEY)
+        // A null intent means Android restarted the service after killing it.
+        when (intent?.action ?: ACTION_RESUME) {
+            ACTION_INSTALL -> if (key != null) {
+                container.queue.add(key)
+                install(key)
+            }
+            ACTION_CANCEL -> if (key != null) cancelInstall(key)
+            ACTION_CHECK -> check()
+            ACTION_RESUME -> container.queue.keys.value.forEach(::install)
+        }
+        stopIfIdle()
+        return START_STICKY
+    }
+
+    private fun goForeground(): Boolean = runCatching {
+        val notification = container.notifications.progress("Working")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(Notifications.PROGRESS_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(Notifications.PROGRESS_ID, notification)
+        }
+    }.isSuccess
+
+    private fun keepAwake() {
+        if (wakeLock?.isHeld == true) return
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "OmniStore:tasks").apply {
+            setReferenceCounted(false)
+            acquire(MAX_AWAKE_MS)
+        }
+    }
+
+    private fun launchTask(id: String, block: suspend () -> Unit) {
+        if (id in jobs) return
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                block()
+            } finally {
+                jobs.remove(id)
+                container.setBusy(id, null)
+                stopIfIdle()
+            }
+        }
+        jobs[id] = job
+        job.start()
+    }
+
+    private fun progress(id: String, title: String, text: String) {
+        container.setBusy(id, text)
+        container.notifications.showProgress("$title: $text")
+    }
+
+    private fun install(key: String) = launchTask(key) {
+        val app = container.tracked.find(key)
+        if (app == null) {
+            container.queue.remove(key)
+            return@launchTask
+        }
+        container.setBusy(key, "Waiting")
+        installLock.withLock {
+            try {
+                withContext(Dispatchers.IO) { container.install(app) { progress(key, app.title, it) } }
+                container.queue.remove(key)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                val reason = error.message ?: Errors.detail(error)
+                val text = if (Retry.isTransient(error)) {
+                    container.scheduler.resumeLater()
+                    "${app.title}: download paused, retrying in an hour. $reason"
+                } else {
+                    container.queue.remove(key)
+                    "${app.title}: $reason"
+                }
+                container.report(text)
+                container.notifications.installResult(key, text)
+            }
+        }
+    }
+
+    private fun cancelInstall(key: String) {
+        container.queue.remove(key)
+        val running = jobs[key]
+        if (running == null) {
+            container.deleteDownloads(key)
+        } else {
+            running.invokeOnCompletion { container.deleteDownloads(key) }
+            running.cancel()
+        }
+    }
+
+    private fun check() = launchTask(AppContainer.CHECK_ALL) {
+        try {
+            withContext(Dispatchers.IO) {
+                container.runCheck { progress(AppContainer.CHECK_ALL, "Update check", it) }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            val reason = error.message ?: Errors.detail(error)
+            container.scheduler.checkFinished(false, "Check failed, retrying in an hour. $reason")
+        }
+    }
+
+    private fun stopIfIdle() {
+        if (jobs.isNotEmpty()) return
+        wakeLock?.takeIf { it.isHeld }?.release()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    /** Android 15 limits how long this kind of service may run each day. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        container.scheduler.resumeLater()
+        scope.cancel()
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        wakeLock?.takeIf { it.isHeld }?.release()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_INSTALL = "install"
+        const val ACTION_CANCEL = "cancel"
+        const val ACTION_CHECK = "check"
+        const val ACTION_RESUME = "resume"
+        private const val EXTRA_KEY = "key"
+        private const val MAX_AWAKE_MS = 6 * 60 * 60 * 1000L
+
+        fun start(context: Context, action: String, key: String? = null) {
+            val intent = Intent(context, TaskService::class.java).setAction(action).putExtra(EXTRA_KEY, key)
+            val container = (context.applicationContext as OmniApp).container
+            runCatching { context.startForegroundService(intent) }.onFailure {
+                container.scheduler.resumeLater()
+                container.report("Android did not allow the background task to start: ${it.message}")
+            }
+        }
+    }
+}

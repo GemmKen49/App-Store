@@ -12,6 +12,7 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +35,13 @@ internal val itemSpacing = Arrangement.spacedBy(12.dp)
 fun OmniStoreScreen(viewModel: MainViewModel) {
     var tab by rememberSaveable { mutableStateOf(Tab.SEARCH) }
     val message by viewModel.message.collectAsStateWithLifecycle()
+    val openApps by viewModel.openAppsRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openApps) {
+        if (openApps) {
+            tab = Tab.APPS
+            viewModel.requestOpenApps(false)
+        }
+    }
 
     Scaffold(
         bottomBar = {

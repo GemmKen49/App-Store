@@ -32,6 +32,7 @@ import com.personal.omnistore.core.UpdateStatus
 fun AppsTab(viewModel: MainViewModel) {
     val apps by viewModel.tracked.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val queued by viewModel.queued.collectAsStateWithLifecycle()
     // Re-reads installed versions after returning from the system installer or uninstaller.
     var refresh by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
@@ -49,7 +50,7 @@ fun AppsTab(viewModel: MainViewModel) {
         items(apps, key = { it.ref.key }) { app ->
             val status = remember(app, refresh) { viewModel.status(app) }
             val version = remember(app, refresh) { viewModel.installedVersion(app) }
-            TrackedCard(app, status, version, busy[app.ref.key], viewModel)
+            TrackedCard(app, status, version, busy[app.ref.key], app.ref.key in queued, viewModel)
         }
     }
 }
@@ -60,6 +61,7 @@ private fun TrackedCard(
     status: UpdateStatus,
     installedVersion: String?,
     progress: String?,
+    queued: Boolean,
     viewModel: MainViewModel,
 ) {
     var linking by remember { mutableStateOf(false) }
@@ -72,7 +74,15 @@ private fun TrackedCard(
             app.latestVersionName?.let { Text("Latest: $it") }
             if (progress != null) {
                 Text(progress)
+                if (queued) TextButton(onClick = { viewModel.cancelInstall(app) }) { Text("Cancel") }
             } else {
+                if (queued) {
+                    Text("Download paused. It continues by itself, or tap below.")
+                    Row {
+                        TextButton(onClick = { viewModel.install(app) }) { Text("Resume now") }
+                        TextButton(onClick = { viewModel.cancelInstall(app) }) { Text("Cancel download") }
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { viewModel.install(app) }) {
                         Text(

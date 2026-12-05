@@ -3,7 +3,9 @@ package com.personal.omnistore.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.personal.omnistore.AppContainer
 import com.personal.omnistore.OmniApp
+import com.personal.omnistore.background.TaskService
 import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Hashes
@@ -21,7 +23,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class SearchState(
@@ -41,9 +42,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val searchState = MutableStateFlow(SearchState())
     val search: StateFlow<SearchState> = searchState.asStateFlow()
 
-    /** Progress text for each running task, keyed by app or task id. */
-    private val busyState = MutableStateFlow<Map<String, String>>(emptyMap())
-    val busy: StateFlow<Map<String, String>> = busyState.asStateFlow()
+    val busy = container.busy
+    val queued = container.queue.keys
+    val schedule = container.scheduler.state
+
+    private val openAppsState = MutableStateFlow(false)
+    val openAppsRequest: StateFlow<Boolean> = openAppsState.asStateFlow()
+
+    fun requestOpenApps(open: Boolean = true) {
+        openAppsState.value = open
+    }
+
+    /** Continues installs that were interrupted before the app was last closed. */
+    fun resumeInstalls() {
+        if (container.queue.keys.value.any { it !in container.busy.value }) {
+            TaskService.start(getApplication(), TaskService.ACTION_RESUME)
+        }
+    }
+
+    fun setNightlyCheck(enabled: Boolean) = container.scheduler.setEnabled(enabled)
+
+    val canUseExactAlarms: Boolean get() = container.scheduler.canUseExactAlarms
+
+    fun refreshSchedule() = container.scheduler.ensure()
 
     private val playState = MutableStateFlow(container.play.email.takeIf { container.play.isSignedIn })
     val playAccount: StateFlow<String?> = playState.asStateFlow()
@@ -70,8 +91,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         app.packageName?.let(container.installed::info)?.versionName
 
     private fun task(id: String, label: String, block: suspend () -> Unit) {
-        if (id in busyState.value) return
-        busyState.update { it + (id to label) }
+        if (id in container.busy.value) return
+        container.setBusy(id, label)
         viewModelScope.launch {
             try {
                 block()
@@ -80,7 +101,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } catch (error: Throwable) {
                 container.report(describe(error))
             } finally {
-                busyState.update { it - id }
+                container.setBusy(id, null)
             }
         }
     }
@@ -144,32 +165,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun check(ref: AppRef) = task(ref.key, "Checking") { container.check(ref) }
 
-    fun checkAll() = task(CHECK_ALL, "Checking all apps") {
-        var failed = 0
-        var firstError: String? = null
-        val apps = tracked.value
-        apps.forEachIndexed { index, app ->
-            busyState.update { it + (CHECK_ALL to "Checking ${index + 1}/${apps.size}") }
-            try {
-                container.check(app.ref)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                failed++
-                if (firstError == null) firstError = "${app.title}: ${describe(error)}"
-            }
-        }
-        if (failed > 0) container.report("$failed check(s) failed. $firstError")
-    }
+    fun checkAll() = TaskService.start(getApplication(), TaskService.ACTION_CHECK)
 
-    fun install(app: TrackedApp) {
-        val id = app.ref.key
-        task(id, "Starting") {
-            container.install(app) { text -> busyState.update { it + (id to text) } }
-        }
-    }
+    fun install(app: TrackedApp) = TaskService.start(getApplication(), TaskService.ACTION_INSTALL, app.ref.key)
 
-    fun remove(app: TrackedApp) = container.tracked.remove(app.ref.key)
+    fun cancelInstall(app: TrackedApp) = TaskService.start(getApplication(), TaskService.ACTION_CANCEL, app.ref.key)
+
+    fun remove(app: TrackedApp) {
+        if (app.ref.key in container.queue.keys.value) cancelInstall(app) else container.deleteDownloads(app.ref.key)
+        container.tracked.remove(app.ref.key)
+    }
 
     fun linkPackage(app: TrackedApp, packageName: String) {
         val name = packageName.trim()
@@ -258,7 +263,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
-        const val CHECK_ALL = "check-all"
+        const val CHECK_ALL = AppContainer.CHECK_ALL
         const val PLAY = "play-account"
         private const val GITHUB_CLIENT_ID = "github.client"
     }

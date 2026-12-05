@@ -54,6 +54,28 @@ class TrackedStore(context: Context) {
     }
 }
 
+/** Installs that have been asked for and not yet finished. Survives restarts. */
+class InstallQueue(context: Context) {
+    private val prefs = context.getSharedPreferences("queue", Context.MODE_PRIVATE)
+    private val state = MutableStateFlow(prefs.getStringSet(KEY, emptySet()).orEmpty().toSet())
+    val keys: StateFlow<Set<String>> = state.asStateFlow()
+
+    private fun save(value: Set<String>) {
+        state.value = value
+        prefs.edit().putStringSet(KEY, value).apply()
+    }
+
+    @Synchronized
+    fun add(key: String) = save(state.value + key)
+
+    @Synchronized
+    fun remove(key: String) = save(state.value - key)
+
+    private companion object {
+        const val KEY = "keys"
+    }
+}
+
 class RepoStore(context: Context) {
     private val prefs = context.getSharedPreferences("repos", Context.MODE_PRIVATE)
     private val gson = Gson()

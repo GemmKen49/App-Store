@@ -1,7 +1,12 @@
 package com.personal.omnistore.ui
 
+import android.annotation.SuppressLint
+import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -24,6 +30,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -34,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.text.DateFormat
+import java.util.Date
 
 @Composable
 fun SettingsTab(viewModel: MainViewModel) {
@@ -42,6 +51,8 @@ fun SettingsTab(viewModel: MainViewModel) {
         verticalArrangement = itemSpacing,
     ) {
         InstallPermission()
+        HorizontalDivider()
+        NightlyCheck(viewModel)
         HorizontalDivider()
         PlayAccount(viewModel)
         HorizontalDivider()
@@ -81,6 +92,59 @@ private fun InstallPermission() {
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
             )
         }) { Text("Allow installs") }
+    }
+}
+
+@SuppressLint("BatteryLife")
+@Composable
+private fun NightlyCheck(viewModel: MainViewModel) {
+    val schedule by viewModel.schedule.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val power = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
+    val notifications = remember { context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
+    var unrestricted by remember { mutableStateOf(power.isIgnoringBatteryOptimizations(context.packageName)) }
+    var notify by remember { mutableStateOf(notifications.areNotificationsEnabled()) }
+    var exact by remember { mutableStateOf(viewModel.canUseExactAlarms) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
+        notify = notifications.areNotificationsEnabled()
+        exact = viewModel.canUseExactAlarms
+        viewModel.refreshSchedule()
+    }
+    fun open(intent: Intent) {
+        runCatching { context.startActivity(intent) }
+    }
+    val packageUri = Uri.parse("package:${context.packageName}")
+    fun format(time: Long) = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(time))
+
+    Heading("Nightly update check")
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(checked = schedule.enabled, onCheckedChange = viewModel::setNightlyCheck)
+        Text("Check every night at 1:00 and notify me")
+    }
+    Text("Updates are never installed without you.")
+    if (schedule.enabled && schedule.nextRun > 0) Text("Next check: ${format(schedule.nextRun)}")
+    if (schedule.lastSuccess > 0) Text("Last complete check: ${format(schedule.lastSuccess)}")
+    if (schedule.lastResult.isNotEmpty()) Text(schedule.lastResult)
+    Button(onClick = viewModel::checkAll, enabled = MainViewModel.CHECK_ALL !in busy) {
+        Text(busy[MainViewModel.CHECK_ALL] ?: "Check now")
+    }
+    if (!notify) {
+        Button(onClick = {
+            open(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }) { Text("Turn on notifications") }
+    }
+    if (!unrestricted) {
+        Text("For a reliable 1:00 check and long downloads, let OmniStore ignore battery optimisation.")
+        Button(onClick = { open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)) }) {
+            Text("Allow background activity")
+        }
+    }
+    if (!exact && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        Button(onClick = { open(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, packageUri)) }) {
+            Text("Allow exact alarms")
+        }
     }
 }
 

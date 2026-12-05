@@ -5,6 +5,7 @@ import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.GitHubLimits
 import com.personal.omnistore.core.GitHubParser
 import com.personal.omnistore.core.Hashes
+import com.personal.omnistore.core.HttpException
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.SearchResult
 import java.io.File
@@ -75,8 +76,8 @@ class GitHubSource(
             if (isSearch) searchBlockedUntil = retryAt else coreBlockedUntil = retryAt
             throw RateLimited(retryAt, cached?.body)
         }
-        if (reply.code == 401) throw IOException("GitHub rejected the saved sign-in. Sign in again in Settings.")
-        throw IOException("HTTP ${reply.code} from GitHub")
+        if (reply.code == 401) throw HttpException(401, "GitHub rejected the saved sign-in. Sign in again in Settings.")
+        throw HttpException(reply.code, "HTTP ${reply.code} from GitHub")
     }
 
     private suspend fun save(file: File, value: Cached) = withContext(Dispatchers.IO) {

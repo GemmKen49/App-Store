@@ -1,6 +1,7 @@
 package com.personal.omnistore.data
 
-import com.personal.omnistore.core.Hashes
+import com.personal.omnistore.core.HttpException
+import com.personal.omnistore.core.ResumableDownload
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -32,7 +33,7 @@ class Http {
             val code = response.code
             response.close()
             val hint = if (code == 403 || code == 429) " (rate limited or refused)" else ""
-            throw IOException("HTTP $code from ${request.url.host}$hint")
+            throw HttpException(code, "HTTP $code from ${request.url.host}$hint")
         }
         return response
     }
@@ -99,46 +100,34 @@ class Http {
         }
     }
 
+    /** Resumes an earlier partial download of [target] when that is safe. */
     suspend fun download(
         url: String,
         target: File,
         sha256: String? = null,
+        sameFileAssured: Boolean = false,
         onProgress: (Int) -> Unit = {},
     ): Unit = withContext(Dispatchers.IO) {
-        target.parentFile?.mkdirs()
-        try {
-            execute(request(url, emptyMap()).build()).use { response ->
+        ResumableDownload.run(
+            target = target,
+            sha256 = sha256,
+            sameFileAssured = sameFileAssured,
+            open = { headers ->
+                val response = client.newCall(request(url, headers).build()).execute()
                 val body = requireNotNull(response.body)
-                val total = body.contentLength()
-                var done = 0L
-                var lastPercent = -1
-                body.byteStream().use { input ->
-                    target.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            ensureActive()
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            done += read
-                            if (total > 0) {
-                                val percent = (done * 100 / total).toInt()
-                                if (percent != lastPercent) {
-                                    lastPercent = percent
-                                    onProgress(percent)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-            if (sha256 != null && !Hashes.sha256(target).equals(sha256, ignoreCase = true)) {
-                throw SecurityException("Checksum mismatch for ${target.name}")
-            }
-        } catch (error: Throwable) {
-            target.delete()
-            throw error
-        }
+                val etag = response.header("ETag")?.takeUnless { it.startsWith("W/") }
+                ResumableDownload.Reply(
+                    code = response.code,
+                    contentRange = response.header("Content-Range"),
+                    length = body.contentLength(),
+                    validator = etag ?: response.header("Last-Modified"),
+                    body = body.byteStream(),
+                    closer = response,
+                )
+            },
+            checkCancelled = { ensureActive() },
+            onProgress = onProgress,
+        )
     }
 
     private companion object {

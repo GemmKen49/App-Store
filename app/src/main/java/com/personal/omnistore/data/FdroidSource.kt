@@ -8,6 +8,7 @@ import com.personal.omnistore.core.FdroidIndexParser
 import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.RemoteFile
+import com.personal.omnistore.core.ResumableDownload
 import com.personal.omnistore.core.SearchResult
 import com.personal.omnistore.core.SignedEntry
 import com.personal.omnistore.core.SourceType
@@ -49,8 +50,12 @@ class FdroidSource(
         val repo = requireNotNull(repos.find(url)) { "Repository is not configured: $url" }
         directory.mkdirs()
         val jar = File(directory, "entry.jar.tmp")
-        val index = File(directory, "index.json.tmp")
+        val prefix = Hashes.sha256(url.toByteArray()).take(16) + "-"
+        var index: File? = null
         try {
+            // The small signed entry file must always be fetched fresh.
+            jar.delete()
+            ResumableDownload.discard(jar)
             http.download("$url/entry.jar", jar)
             val signed = SignedEntry.read(jar)
             val pinned = Hashes.normalizeFingerprint(repo.fingerprint)
@@ -65,8 +70,15 @@ class FdroidSource(
             val fresh = if (previous != null && entry.timestamp == previous.timestamp) {
                 previous.copy(syncedAt = System.currentTimeMillis())
             } else {
-                http.download("$url/${entry.indexPath.trimStart('/')}", index, entry.sha256)
-                val apps = index.bufferedReader().use { FdroidIndexParser.parse(it, abis, sdk) }
+                // Named after the checksum, so an interrupted index download continues only if unchanged.
+                val name = prefix + entry.sha256.take(16) + ".tmp"
+                directory.listFiles()
+                    ?.filter { it.name.startsWith(prefix) && !it.name.startsWith(name) }
+                    ?.forEach { it.delete() }
+                val file = File(directory, name)
+                index = file
+                http.download("$url/${entry.indexPath.trimStart('/')}", file, entry.sha256)
+                val apps = file.bufferedReader().use { FdroidIndexParser.parse(it, abis, sdk) }
                 Cache(entry.timestamp, System.currentTimeMillis(), apps)
             }
             // Trust on first use for repositories added without a fingerprint.
@@ -76,7 +88,7 @@ class FdroidSource(
             fresh
         } finally {
             jar.delete()
-            index.delete()
+            index?.delete()
         }
     }
 

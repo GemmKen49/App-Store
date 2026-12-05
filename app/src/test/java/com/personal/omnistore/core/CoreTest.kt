@@ -1,5 +1,8 @@
 package com.personal.omnistore.core
 
+import java.io.File
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -118,4 +121,74 @@ class CoreTest {
         val text = Errors.detail(NullPointerException())
         assertTrue(text.startsWith("NullPointerException\nat CoreTest."))
     }
+
+    @Test
+    fun resumesAnInterruptedDownload() {
+        val data = ByteArray(200_000) { (it % 251).toByte() }
+        val folder = createTempDirectory()
+        val target = File(folder, "a.apk")
+        val requests = mutableListOf<Map<String, String>>()
+        val cutOff = { headers: Map<String, String> ->
+            requests += headers
+            ResumableDownload.Reply(200, null, data.size.toLong(), "\"v1\"", data.copyOf(70_000).inputStream())
+        }
+        assertTrue(runCatching { ResumableDownload.run(target, Hashes.sha256(data), false, cutOff) }.isFailure)
+        assertEquals(70_000L, ResumableDownload.partFile(target).length())
+        ResumableDownload.run(target, Hashes.sha256(data), false, { headers ->
+            requests += headers
+            val rest = data.copyOfRange(70_000, data.size)
+            ResumableDownload.Reply(206, "bytes 70000-199999/200000", rest.size.toLong(), "\"v1\"", rest.inputStream())
+        })
+        assertEquals("bytes=70000-", requests.last()["Range"])
+        assertEquals("\"v1\"", requests.last()["If-Range"])
+        assertTrue(target.readBytes().contentEquals(data))
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun restartsWhenTheServerSendsTheWholeFile() {
+        val folder = createTempDirectory()
+        val target = File(folder, "a.apk")
+        ResumableDownload.partFile(target).writeText("old")
+        File(target.path + ".meta").writeText("9\ntag")
+        ResumableDownload.run(target, null, false, { ResumableDownload.Reply(200, null, 5, null, "fresh".byteInputStream()) })
+        assertEquals("fresh", target.readText())
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun rejectsABadChecksum() {
+        val folder = createTempDirectory()
+        val target = File(folder, "a.apk")
+        val result = runCatching {
+            ResumableDownload.run(target, "00", false, { ResumableDownload.Reply(200, null, 1, null, "x".byteInputStream()) })
+        }
+        assertTrue(result.exceptionOrNull() is SecurityException)
+        assertTrue(folder.listFiles().orEmpty().isEmpty())
+        folder.deleteRecursively()
+    }
+
+    @Test
+    fun decidesWhatToRetry() {
+        assertTrue(Retry.isTransient(java.io.IOException("offline")))
+        assertTrue(Retry.isTransient(HttpException(503, "x")))
+        assertTrue(Retry.isTransient(RuntimeException(java.net.UnknownHostException())))
+        assertTrue(!Retry.isTransient(HttpException(404, "x")))
+        assertTrue(!Retry.isTransient(SecurityException()))
+        assertTrue(!Retry.isTransient(IllegalStateException()))
+    }
+
+    @Test
+    fun schedulesTheNightlyCheck() {
+        val zone = ZoneId.of("Asia/Kuala_Lumpur")
+        fun at(day: Int, hour: Int, minute: Int = 0) =
+            ZonedDateTime.of(2026, 12, day, hour, minute, 0, 0, zone).toInstant().toEpochMilli()
+        assertEquals(at(6, 1), Schedule.nextRun(at(5, 16), zone, at(5, 1, 2), 0))
+        assertEquals(at(6, 1), Schedule.nextRun(at(6, 0, 30), zone, at(5, 1, 2), 0))
+        // Phone was off at 1 am: run a minute after it comes back.
+        assertEquals(at(6, 9, 1), Schedule.nextRun(at(6, 9), zone, at(5, 1, 2), 0))
+        assertEquals(at(6, 2), Schedule.nextRun(at(6, 1, 10), zone, at(5, 1, 2), at(6, 2)))
+    }
+
+    private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()
 }

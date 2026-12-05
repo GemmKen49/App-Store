@@ -45,6 +45,21 @@ If the push step is refused, set **Settings → Actions → General → Workflow
 - **Links:** paste a direct APK link or a page listing APKs. Use the filter to choose a file.
 - **Apps you already had installed** from GitHub or a link: use "Link an installed app".
 
+## Updates, downloads and third-party repositories
+
+- **Third-party F-Droid repositories:** Settings → F-Droid repositories. Paste the repository
+  address (a "?fingerprint=..." ending is understood). The repository must publish the current
+  index format (`entry.jar`); very old ones are not supported.
+- **Nightly check:** apps in "My apps" are checked at 1:00. If something is unreachable, or the
+  phone was off, it tries again hourly (or shortly after restart). You are notified; nothing
+  installs by itself. Turn on notifications and "Allow background activity" in Settings.
+  Force-stopping OmniStore cancels the schedule until you open it again.
+- **Installs** run in a foreground service, one at a time. Tap the notification if the Android
+  confirmation does not appear.
+- **Interrupted downloads** keep their progress when the server supports resuming.
+- A plain link you linked to an already installed app shows updates only after OmniStore has
+  installed it once.
+
 ## GitHub sign-in
 
 Either create a token at <https://github.com/settings/tokens/new> with no scopes and paste it, or
@@ -60,5 +75,5 @@ If the in-app page is blocked, an AAS token can be made on a computer with
 
 ## Limits
 
-No background update checks, silent installs, OBB expansion files, `.apks`/`.xapk` bundles
-or private GitHub repositories.
+No silent or automatic installs, OBB expansion files, `.apks`/`.xapk` bundles or private GitHub
+repositories.

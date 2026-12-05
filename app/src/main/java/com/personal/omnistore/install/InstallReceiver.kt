@@ -9,26 +9,33 @@ import com.personal.omnistore.OmniApp
 
 class InstallReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val app = context.applicationContext as OmniApp
+        val container = (context.applicationContext as OmniApp).container
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val packageName = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
-        when (status) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                val confirm = confirmation(intent) ?: return
-                runCatching { context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                    .onFailure { app.container.report("Could not open the install prompt: ${it.message}") }
-            }
-            PackageInstaller.STATUS_SUCCESS -> {
-                val key = intent.getStringExtra(EXTRA_KEY) ?: return
-                val marker = intent.getStringExtra(EXTRA_MARKER)
-                app.container.tracked.update(key) { it.copy(installedMarker = marker, packageName = packageName) }
-                app.container.report("Installed $packageName")
-            }
-            else -> {
-                val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
-                app.container.report("Install failed for $packageName. $reason")
-            }
+        val key = intent.getStringExtra(EXTRA_KEY) ?: return
+        if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+            val confirm = confirmation(intent)?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) ?: return
+            // Android silently blocks this from the background, so a notification is posted as well.
+            container.notifications.confirmInstall(key, packageName, confirm)
+            runCatching { context.startActivity(confirm) }
+            return
         }
+        container.notifications.clearConfirm(key)
+        val success = status == PackageInstaller.STATUS_SUCCESS
+        if (success) {
+            val marker = intent.getStringExtra(EXTRA_MARKER)
+            container.tracked.update(key) { it.copy(installedMarker = marker, packageName = packageName) }
+            container.deleteDownloads(key)
+            container.report("Installed $packageName")
+            container.notifications.installResult(key, "Installed $packageName")
+        } else {
+            val reason = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
+            // A cancelled prompt keeps the files, so trying again needs no new download.
+            if (status != PackageInstaller.STATUS_FAILURE_ABORTED) container.deleteDownloads(key)
+            container.report("Install failed for $packageName. $reason")
+            container.notifications.installResult(key, "Install failed for $packageName. $reason")
+        }
+        container.installResults.remove(key)?.complete(success)
     }
 
     @Suppress("DEPRECATION")
