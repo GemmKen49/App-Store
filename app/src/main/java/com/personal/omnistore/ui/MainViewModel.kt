@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.personal.omnistore.OmniApp
 import com.personal.omnistore.core.AppRef
+import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.Links
 import com.personal.omnistore.core.SearchResult
@@ -84,7 +85,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun describe(error: Throwable) = error.message ?: error.javaClass.simpleName
+    private fun describe(error: Throwable) = error.message ?: Errors.detail(error)
 
     fun selectSource(source: SourceType) {
         searchJob?.cancel()

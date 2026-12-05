@@ -112,4 +112,10 @@ class CoreTest {
         assertNull(AuthParsing.oauthToken(null))
         assertEquals("aas_et/x=y", AuthParsing.keyValues("SID=1\nToken=aas_et/x=y\n")["Token"])
     }
+
+    @Test
+    fun describesErrorsWithoutAMessage() {
+        val text = Errors.detail(NullPointerException())
+        assertTrue(text.startsWith("NullPointerException\nat CoreTest."))
+    }
 }

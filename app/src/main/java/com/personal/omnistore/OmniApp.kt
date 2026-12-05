@@ -7,6 +7,7 @@ import com.personal.omnistore.core.AppRef
 import com.personal.omnistore.core.SourceType
 import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.data.AppSource
+import com.personal.omnistore.data.DeviceProperties
 import com.personal.omnistore.data.DirectSource
 import com.personal.omnistore.data.FdroidSource
 import com.personal.omnistore.data.GitHubAuth
@@ -51,7 +52,7 @@ class AppContainer(context: Context) {
     val githubAuth = GitHubAuth(http)
     val googleAuth = GoogleAuth()
     val fdroid = FdroidSource(http, repos, File(context.filesDir, "fdroid"), abis, Build.VERSION.SDK_INT)
-    val play = PlaySource(http, secrets)
+    val play = PlaySource(http, secrets, DeviceProperties(context))
     private val direct = DirectSource(http, abis)
 
     val message: StateFlow<String?> = messageState.asStateFlow()

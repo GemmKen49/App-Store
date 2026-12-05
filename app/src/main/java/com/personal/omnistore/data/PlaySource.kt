@@ -6,11 +6,13 @@ import com.aurora.gplayapi.helpers.AppDetailsHelper
 import com.aurora.gplayapi.helpers.AuthHelper
 import com.aurora.gplayapi.helpers.PurchaseHelper
 import com.personal.omnistore.core.AppRef
+import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Links
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.RemoteFile
 import com.personal.omnistore.core.SearchResult
 import com.personal.omnistore.core.SourceType
+import java.io.IOException
 import java.net.URLEncoder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -22,7 +24,11 @@ import kotlinx.coroutines.withContext
  * Google Play through gplayapi (the library behind Aurora Store), signed in with a spare account.
  * Search reads the public Play web page; details and downloads use the account.
  */
-class PlaySource(private val http: Http, private val secrets: SecureStore) : AppSource {
+class PlaySource(
+    private val http: Http,
+    private val secrets: SecureStore,
+    private val device: DeviceProperties,
+) : AppSource {
     private val mutex = Mutex()
     private var cached: AuthData? = null
 
@@ -33,7 +39,13 @@ class PlaySource(private val http: Http, private val secrets: SecureStore) : App
         require(email.contains('@')) { "Enter the account's email address" }
         require(aasToken.startsWith("aas_et/")) { "An AAS token starts with aas_et/" }
         mutex.withLock {
-            val auth = withContext(Dispatchers.IO) { build(email.trim(), aasToken.trim()) }
+            val auth = try {
+                withContext(Dispatchers.IO) { build(email.trim(), aasToken.trim()) }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                throw IOException("Google Play refused the session. ${Errors.detail(error)}", error)
+            }
             secrets.put(EMAIL, email.trim())
             secrets.put(TOKEN, aasToken.trim())
             cached = auth
@@ -51,6 +63,7 @@ class PlaySource(private val http: Http, private val secrets: SecureStore) : App
         token = token,
         tokenType = AuthHelper.Token.AAS,
         isAnonymous = false,
+        properties = device.read(),
     )
 
     private suspend fun auth(): AuthData = mutex.withLock {
