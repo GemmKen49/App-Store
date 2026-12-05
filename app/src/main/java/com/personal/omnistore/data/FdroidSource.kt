@@ -1,0 +1,145 @@
+package com.personal.omnistore.data
+
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
+import com.personal.omnistore.core.AppRef
+import com.personal.omnistore.core.FdroidApp
+import com.personal.omnistore.core.FdroidIndexParser
+import com.personal.omnistore.core.Hashes
+import com.personal.omnistore.core.Release
+import com.personal.omnistore.core.RemoteFile
+import com.personal.omnistore.core.SearchResult
+import com.personal.omnistore.core.SignedEntry
+import com.personal.omnistore.core.SourceType
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class FdroidSource(
+    private val http: Http,
+    private val repos: RepoStore,
+    private val directory: File,
+    private val abis: List<String>,
+    private val sdk: Int,
+) : AppSource {
+    private data class Cache(val timestamp: Long, val syncedAt: Long, val apps: List<FdroidApp>)
+
+    private val memory = ConcurrentHashMap<String, Cache>()
+    private val mutex = Mutex()
+    private val gson = Gson()
+
+    private fun cacheFile(url: String) = File(directory, Hashes.sha256(url.toByteArray()) + ".json")
+
+    private fun readCache(url: String): Cache? = memory[url] ?: runCatching {
+        cacheFile(url).reader().use { gson.fromJson<Cache>(it, object : TypeToken<Cache>() {}.type) }
+    }.getOrNull()?.also { memory[url] = it }
+
+    fun forget(url: String) {
+        memory.remove(url)
+        cacheFile(url).delete()
+    }
+
+    /** Downloads the repository index, verifying its signature and checksum. */
+    suspend fun sync(url: String): Int = mutex.withLock { download(url).apps.size }
+
+    private suspend fun download(url: String): Cache = withContext(Dispatchers.IO) {
+        val repo = requireNotNull(repos.find(url)) { "Repository is not configured: $url" }
+        directory.mkdirs()
+        val jar = File(directory, "entry.jar.tmp")
+        val index = File(directory, "index.json.tmp")
+        try {
+            http.download("$url/entry.jar", jar)
+            val signed = SignedEntry.read(jar)
+            val pinned = Hashes.normalizeFingerprint(repo.fingerprint)
+            if (pinned.isNotEmpty() && pinned != signed.fingerprint) {
+                throw SecurityException("${repo.name} is signed by an unexpected key: ${signed.fingerprint}")
+            }
+            val entry = FdroidIndexParser.entry(signed.json)
+            val previous = readCache(url)
+            if (previous != null && entry.timestamp < previous.timestamp) {
+                throw SecurityException("${repo.name} served an older index than the one already saved")
+            }
+            val fresh = if (previous != null && entry.timestamp == previous.timestamp) {
+                previous.copy(syncedAt = System.currentTimeMillis())
+            } else {
+                http.download("$url/${entry.indexPath.trimStart('/')}", index, entry.sha256)
+                val apps = index.bufferedReader().use { FdroidIndexParser.parse(it, abis, sdk) }
+                Cache(entry.timestamp, System.currentTimeMillis(), apps)
+            }
+            // Trust on first use for repositories added without a fingerprint.
+            if (pinned.isEmpty()) repos.put(repo.copy(fingerprint = signed.fingerprint))
+            cacheFile(url).writer().use { gson.toJson(fresh, it) }
+            memory[url] = fresh
+            fresh
+        } finally {
+            jar.delete()
+            index.delete()
+        }
+    }
+
+    private suspend fun apps(url: String): List<FdroidApp> = mutex.withLock {
+        val cached = withContext(Dispatchers.IO) { readCache(url) }
+        if (cached != null && System.currentTimeMillis() - cached.syncedAt < MAX_AGE_MS) {
+            cached.apps
+        } else {
+            download(url).apps
+        }
+    }
+
+    override suspend fun search(query: String): List<SearchResult> {
+        val results = mutableListOf<Pair<Int, SearchResult>>()
+        var failure: Exception? = null
+        for (repo in repos.repos.value) {
+            val list = try {
+                apps(repo.url)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: SecurityException) {
+                // A bad signature or checksum must never be hidden by results from other repositories.
+                throw error
+            } catch (error: Exception) {
+                failure = error
+                continue
+            }
+            list.forEach { app ->
+                val score = when {
+                    app.name.equals(query, true) || app.packageName.equals(query, true) -> 0
+                    app.name.startsWith(query, true) -> 1
+                    app.name.contains(query, true) || app.packageName.contains(query, true) -> 2
+                    app.summary.contains(query, true) -> 3
+                    else -> return@forEach
+                }
+                results += score to SearchResult(
+                    ref = AppRef(SourceType.FDROID, app.packageName, repo.url),
+                    title = app.name,
+                    subtitle = "${repo.name} · ${app.versionName} · ${app.summary}",
+                    packageName = app.packageName,
+                )
+            }
+        }
+        if (results.isEmpty()) failure?.let { throw it }
+        return results.sortedBy { it.first }.take(50).map { it.second }
+    }
+
+    override suspend fun latest(ref: AppRef): Release {
+        val url = requireNotNull(ref.repoUrl) { "Missing repository" }
+        val app = apps(url).firstOrNull { it.packageName == ref.id }
+            ?: error("${ref.id} has no compatible version in this repository")
+        return Release(
+            versionName = app.versionName,
+            marker = app.versionCode.toString(),
+            versionCode = app.versionCode,
+            packageName = app.packageName,
+            files = listOf(
+                RemoteFile("${app.packageName}.apk", "$url/${app.apkPath.trimStart('/')}", app.sha256, app.size),
+            ),
+        )
+    }
+
+    private companion object {
+        const val MAX_AGE_MS = 6 * 60 * 60 * 1000L
+    }
+}

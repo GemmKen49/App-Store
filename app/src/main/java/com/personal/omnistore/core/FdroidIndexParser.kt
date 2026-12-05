@@ -1,0 +1,88 @@
+package com.personal.omnistore.core
+
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
+import java.io.Reader
+
+data class FdroidApp(
+    val packageName: String,
+    val name: String,
+    val summary: String,
+    val versionName: String,
+    val versionCode: Long,
+    val apkPath: String,
+    val sha256: String,
+    val size: Long,
+)
+
+data class FdroidEntry(val timestamp: Long, val indexPath: String, val sha256: String)
+
+object FdroidIndexParser {
+    fun entry(json: String): FdroidEntry {
+        val root = JsonParser.parseString(json).asJsonObject
+        val index = requireNotNull(root.obj("index")) { "entry.json has no index" }
+        return FdroidEntry(
+            timestamp = requireNotNull(root.long("timestamp")) { "entry.json has no timestamp" },
+            indexPath = requireNotNull(index.string("name")) { "entry.json has no index name" },
+            sha256 = requireNotNull(index.string("sha256")) { "entry.json has no index hash" },
+        )
+    }
+
+    /** Streams index-v2.json, keeping only the newest compatible stable version of each app. */
+    fun parse(input: Reader, deviceAbis: List<String>, sdk: Int): List<FdroidApp> {
+        val apps = mutableListOf<FdroidApp>()
+        JsonReader(input).use { reader ->
+            reader.beginObject()
+            while (reader.hasNext()) {
+                if (reader.nextName() != "packages") {
+                    reader.skipValue()
+                    continue
+                }
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    val packageName = reader.nextName()
+                    val body = JsonParser.parseReader(reader).asJsonObject
+                    toApp(packageName, body, deviceAbis, sdk)?.let(apps::add)
+                }
+                reader.endObject()
+            }
+            reader.endObject()
+        }
+        return apps
+    }
+
+    private fun toApp(packageName: String, body: JsonObject, deviceAbis: List<String>, sdk: Int): FdroidApp? {
+        val versions = body.obj("versions") ?: return null
+        val best = versions.entrySet()
+            .map { it.value.asJsonObject }
+            .filter { isCompatible(it, deviceAbis, sdk) }
+            .maxByOrNull { it.obj("manifest")?.long("versionCode") ?: -1L }
+            ?: return null
+        val manifest = best.obj("manifest") ?: return null
+        val file = best.obj("file") ?: return null
+        val metadata = body.obj("metadata")
+        return FdroidApp(
+            packageName = packageName,
+            name = localized(metadata?.obj("name")) ?: packageName,
+            summary = localized(metadata?.obj("summary")).orEmpty(),
+            versionName = manifest.string("versionName") ?: return null,
+            versionCode = manifest.long("versionCode") ?: return null,
+            apkPath = file.string("name") ?: return null,
+            sha256 = file.string("sha256") ?: return null,
+            size = file.long("size") ?: 0L,
+        )
+    }
+
+    private fun isCompatible(version: JsonObject, deviceAbis: List<String>, sdk: Int): Boolean {
+        if ((version.array("releaseChannels")?.size() ?: 0) > 0) return false
+        val manifest = version.obj("manifest") ?: return false
+        val minSdk = manifest.obj("usesSdk")?.long("minSdkVersion") ?: 1L
+        if (minSdk > sdk) return false
+        val native = manifest.array("nativecode")?.map { it.asString }.orEmpty()
+        return native.isEmpty() || native.any { it in deviceAbis }
+    }
+
+    private fun localized(map: JsonObject?): String? =
+        map?.let { it.string("en-US") ?: it.entrySet().firstOrNull()?.value?.asString }
+}

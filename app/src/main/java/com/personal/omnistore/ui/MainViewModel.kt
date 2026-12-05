@@ -1,0 +1,217 @@
+package com.personal.omnistore.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.personal.omnistore.OmniApp
+import com.personal.omnistore.core.AppRef
+import com.personal.omnistore.core.Hashes
+import com.personal.omnistore.core.Links
+import com.personal.omnistore.core.SearchResult
+import com.personal.omnistore.core.SourceType
+import com.personal.omnistore.core.TrackedApp
+import com.personal.omnistore.core.UpdateStatus
+import com.personal.omnistore.core.Versions
+import com.personal.omnistore.data.FdroidRepo
+import com.personal.omnistore.data.GitHubSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+data class SearchState(
+    val source: SourceType = SourceType.GITHUB,
+    val loading: Boolean = false,
+    val searched: Boolean = false,
+    val results: List<SearchResult> = emptyList(),
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val container = (application as OmniApp).container
+
+    val tracked = container.tracked.apps
+    val repos = container.repos.repos
+    val message = container.message
+
+    private val searchState = MutableStateFlow(SearchState())
+    val search: StateFlow<SearchState> = searchState.asStateFlow()
+
+    /** Progress text for each running task, keyed by app or task id. */
+    private val busyState = MutableStateFlow<Map<String, String>>(emptyMap())
+    val busy: StateFlow<Map<String, String>> = busyState.asStateFlow()
+
+    private val playState = MutableStateFlow(container.play.email.takeIf { container.play.isSignedIn })
+    val playAccount: StateFlow<String?> = playState.asStateFlow()
+
+    private var searchJob: Job? = null
+
+    fun dismissMessage() = container.report(null)
+
+    fun status(app: TrackedApp): UpdateStatus =
+        Versions.status(app, app.packageName?.let(container.installed::info))
+
+    fun installedVersion(app: TrackedApp): String? =
+        app.packageName?.let(container.installed::info)?.versionName
+
+    private fun task(id: String, label: String, block: suspend () -> Unit) {
+        if (id in busyState.value) return
+        busyState.update { it + (id to label) }
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                container.report(describe(error))
+            } finally {
+                busyState.update { it - id }
+            }
+        }
+    }
+
+    private fun describe(error: Throwable) = error.message ?: error.javaClass.simpleName
+
+    fun selectSource(source: SourceType) {
+        searchJob?.cancel()
+        searchState.value = SearchState(source = source)
+    }
+
+    fun runSearch(query: String) {
+        if (query.isBlank()) return
+        val source = searchState.value.source
+        searchJob?.cancel()
+        searchState.value = SearchState(source = source, loading = true)
+        searchJob = viewModelScope.launch {
+            val results = try {
+                container.source(source).search(query.trim())
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                container.report(describe(error))
+                emptyList()
+            }
+            searchState.value = SearchState(source = source, searched = true, results = results)
+        }
+    }
+
+    private fun track(result: SearchResult): TrackedApp {
+        container.tracked.add(TrackedApp(result.ref, result.title, result.packageName))
+        return requireNotNull(container.tracked.find(result.ref.key))
+    }
+
+    fun add(result: SearchResult) {
+        val app = track(result)
+        check(app.ref)
+        container.report("Added ${result.title}")
+    }
+
+    fun installResult(result: SearchResult) = install(track(result))
+
+    /** Returns false when the text is not a usable HTTPS link or the filter is invalid. */
+    fun addLink(url: String, filter: String): Boolean {
+        if (filter.isNotBlank() && runCatching { Regex(filter) }.isFailure) {
+            container.report("The file filter is not a valid regular expression")
+            return false
+        }
+        val ref = Links.classify(url, filter)
+        if (ref == null) {
+            container.report("Paste a full https:// link")
+            return false
+        }
+        val title = when (ref.source) {
+            SourceType.DIRECT -> Links.fileName(ref.id)
+            else -> ref.id.substringAfterLast('/')
+        }
+        add(SearchResult(ref, title, ref.id, ref.id.takeIf { ref.source == SourceType.PLAY || ref.source == SourceType.FDROID }))
+        return true
+    }
+
+    fun check(ref: AppRef) = task(ref.key, "Checking") { container.check(ref) }
+
+    fun checkAll() = task(CHECK_ALL, "Checking all apps") {
+        var failed = 0
+        var firstError: String? = null
+        val apps = tracked.value
+        apps.forEachIndexed { index, app ->
+            busyState.update { it + (CHECK_ALL to "Checking ${index + 1}/${apps.size}") }
+            try {
+                container.check(app.ref)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                failed++
+                if (firstError == null) firstError = "${app.title}: ${describe(error)}"
+            }
+        }
+        if (failed > 0) container.report("$failed check(s) failed. $firstError")
+    }
+
+    fun install(app: TrackedApp) {
+        val id = app.ref.key
+        task(id, "Starting") {
+            container.install(app) { text -> busyState.update { it + (id to text) } }
+        }
+    }
+
+    fun remove(app: TrackedApp) = container.tracked.remove(app.ref.key)
+
+    fun linkPackage(app: TrackedApp, packageName: String) {
+        val name = packageName.trim()
+        if (!Links.isPackageName(name)) {
+            container.report("That is not a package name")
+            return
+        }
+        container.tracked.update(app.ref.key) { it.copy(packageName = name, installedMarker = null) }
+    }
+
+    fun signInPlay(email: String, token: String) = task(PLAY, "Signing in") {
+        container.play.signIn(email, token)
+        playState.value = container.play.email
+        container.report("Signed in to Google Play")
+    }
+
+    fun signOutPlay() = task(PLAY, "Signing out") {
+        container.play.signOut()
+        playState.value = null
+    }
+
+    fun saveGitHubToken(token: String) {
+        container.secrets.put(GitHubSource.TOKEN, token.trim())
+        container.report(if (token.isBlank()) "GitHub token removed" else "GitHub token saved")
+    }
+
+    fun addRepo(url: String, fingerprint: String) {
+        val clean = url.trim().substringBefore('?').trimEnd('/')
+        val fromUrl = url.substringAfter("fingerprint=", "").substringBefore('&')
+        val print = Hashes.normalizeFingerprint(fingerprint.ifBlank { fromUrl })
+        if (!clean.startsWith("https://")) {
+            container.report("Repository URL must start with https://")
+            return
+        }
+        if (print.isNotEmpty() && !Regex("[0-9a-f]{64}").matches(print)) {
+            container.report("A fingerprint is 64 hexadecimal characters")
+            return
+        }
+        val name = clean.removePrefix("https://").substringBefore('/')
+        container.repos.put(FdroidRepo(clean, name, print))
+        syncRepo(clean)
+    }
+
+    fun syncRepo(url: String) = task(url, "Syncing") {
+        val count = container.fdroid.sync(url)
+        container.report("Repository synced: $count apps")
+    }
+
+    fun removeRepo(url: String) {
+        container.repos.remove(url)
+        container.fdroid.forget(url)
+    }
+
+    companion object {
+        const val CHECK_ALL = "check-all"
+        const val PLAY = "play-account"
+    }
+}

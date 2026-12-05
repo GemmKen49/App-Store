@@ -1,0 +1,151 @@
+package com.personal.omnistore.ui
+
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+
+@Composable
+fun SettingsTab(viewModel: MainViewModel) {
+    Column(
+        Modifier.verticalScroll(rememberScrollState()).padding(screenPadding),
+        verticalArrangement = itemSpacing,
+    ) {
+        InstallPermission()
+        HorizontalDivider()
+        PlayAccount(viewModel)
+        HorizontalDivider()
+        GitHubToken(viewModel)
+        HorizontalDivider()
+        Repositories(viewModel)
+    }
+}
+
+@Composable
+private fun Heading(text: String) = Text(text, style = MaterialTheme.typography.titleLarge)
+
+@Composable
+private fun Field(value: String, onChange: (String) -> Unit, label: String, secret: Boolean = false) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        singleLine = true,
+        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun InstallPermission() {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(context.packageManager.canRequestPackageInstalls()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        allowed = context.packageManager.canRequestPackageInstalls()
+    }
+    Heading("Install permission")
+    Text(if (allowed) "OmniStore may install apps." else "Android needs your permission before OmniStore can install apps.")
+    if (!allowed) {
+        Button(onClick = {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")),
+            )
+        }) { Text("Allow installs") }
+    }
+}
+
+@Composable
+private fun PlayAccount(viewModel: MainViewModel) {
+    val account by viewModel.playAccount.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val progress = busy[MainViewModel.PLAY]
+    var email by rememberSaveable { mutableStateOf("") }
+    // Deliberately not saveable: the token should not end up in saved instance state.
+    var token by remember { mutableStateOf("") }
+
+    Heading("Google Play account")
+    Text("Use a spare account only. Unofficial access can get an account suspended.")
+    val signedIn = account
+    if (signedIn != null) {
+        Text("Signed in as $signedIn")
+        Button(onClick = viewModel::signOutPlay, enabled = progress == null) { Text("Sign out") }
+    } else {
+        Field(email, { email = it }, "Spare account email")
+        Field(token, { token = it }, "AAS token (aas_et/…)", secret = true)
+        Button(
+            onClick = { viewModel.signInPlay(email, token) },
+            enabled = progress == null && email.isNotBlank() && token.isNotBlank(),
+        ) { Text(progress ?: "Sign in") }
+    }
+}
+
+@Composable
+private fun GitHubToken(viewModel: MainViewModel) {
+    var token by remember { mutableStateOf("") }
+    Heading("GitHub token (optional)")
+    Text("Raises the rate limit. A token with no extra permissions is enough. Save an empty field to remove it.")
+    Field(token, { token = it }, "Token", secret = true)
+    Button(onClick = {
+        viewModel.saveGitHubToken(token)
+        token = ""
+    }) { Text("Save") }
+}
+
+@Composable
+private fun Repositories(viewModel: MainViewModel) {
+    val repos by viewModel.repos.collectAsStateWithLifecycle()
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    var url by rememberSaveable { mutableStateOf("") }
+    var fingerprint by rememberSaveable { mutableStateOf("") }
+
+    Heading("F-Droid repositories")
+    repos.forEach { repo ->
+        Column {
+            Text(repo.name, style = MaterialTheme.typography.titleMedium)
+            Text(repo.url)
+            Text(if (repo.fingerprint.isBlank()) "Key not pinned yet" else "Key ${repo.fingerprint.take(16)}…")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { viewModel.syncRepo(repo.url) }, enabled = repo.url !in busy) {
+                    Text(busy[repo.url] ?: "Sync")
+                }
+                TextButton(onClick = { viewModel.removeRepo(repo.url) }) { Text("Remove") }
+            }
+        }
+    }
+    Field(url, { url = it }, "Repository URL")
+    Field(fingerprint, { fingerprint = it }, "Fingerprint (recommended)")
+    Button(
+        onClick = {
+            viewModel.addRepo(url, fingerprint)
+            url = ""
+            fingerprint = ""
+        },
+        enabled = url.isNotBlank(),
+    ) { Text("Add repository") }
+}
