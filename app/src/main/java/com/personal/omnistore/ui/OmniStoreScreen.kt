@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
@@ -48,6 +49,10 @@ fun OmniStoreScreen(viewModel: MainViewModel) {
 
     val detail by viewModel.detail.collectAsStateWithLifecycle()
     val importing by viewModel.importing.collectAsStateWithLifecycle()
+
+    // A search box that was being typed in must not keep the keyboard when another page opens.
+    val focus = LocalFocusManager.current
+    LaunchedEffect(tab, detail != null, importing != null) { focus.clearFocus() }
 
     Box(Modifier.fillMaxSize()) {
         Scaffold(

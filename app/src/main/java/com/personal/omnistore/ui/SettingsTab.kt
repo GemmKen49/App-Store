@@ -26,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.personal.omnistore.core.UpdateStatus
 import java.text.DateFormat
 import java.util.Date
 
@@ -139,6 +141,8 @@ private fun InstallPermission() {
 private fun NightlyCheck(viewModel: MainViewModel) {
     val schedule by viewModel.schedule.collectAsStateWithLifecycle()
     val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val apps by viewModel.tracked.collectAsStateWithLifecycle()
+    var refresh by remember { mutableIntStateOf(0) }
     val context = LocalContext.current
     val power = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
     val notifications = remember { context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager }
@@ -149,6 +153,7 @@ private fun NightlyCheck(viewModel: MainViewModel) {
         unrestricted = power.isIgnoringBatteryOptimizations(context.packageName)
         notify = notifications.areNotificationsEnabled()
         exact = viewModel.canUseExactAlarms
+        refresh++
         viewModel.refreshSchedule()
     }
     fun open(intent: Intent) {
@@ -171,7 +176,13 @@ private fun NightlyCheck(viewModel: MainViewModel) {
     Text("Apps switched off on their own page are skipped, also by Check now.")
     if (schedule.enabled && schedule.nextRun > 0) Text("Next check: ${format(schedule.nextRun)}")
     if (schedule.lastSuccess > 0) Text("Last complete check: ${format(schedule.lastSuccess)}")
-    if (schedule.lastResult.isNotEmpty()) Text(schedule.lastResult)
+    // Counted now rather than read from the last check, so installed updates disappear from it.
+    val updates = remember(apps, refresh, busy) {
+        apps.count { !it.excluded && viewModel.status(it) == UpdateStatus.UPDATE_AVAILABLE }
+    }
+    Text(if (updates == 1) "1 update available" else "$updates updates available")
+    val problems = schedule.lastResult.replace(Regex("^\\d+ update\\(s\\) available\\.?\\s*"), "")
+    if (problems.isNotEmpty()) Text(problems)
     Button(onClick = viewModel::checkAll, enabled = MainViewModel.CHECK_ALL !in busy) {
         Text(busy[MainViewModel.CHECK_ALL] ?: "Check now")
     }

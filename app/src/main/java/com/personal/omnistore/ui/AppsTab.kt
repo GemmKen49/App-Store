@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,6 +40,11 @@ fun AppsTab(viewModel: MainViewModel) {
         apps.count { viewModel.status(it) == UpdateStatus.UPDATE_AVAILABLE }
     }
 
+    val sorted = remember(apps, refresh, busy) {
+        apps.sortedBy { it.title.lowercase() }.map { it to viewModel.status(it) }
+    }
+    val (outdated, current) = sorted.partition { it.second == UpdateStatus.UPDATE_AVAILABLE }
+
     LazyColumn(contentPadding = screenPadding, verticalArrangement = itemSpacing) {
         item {
             val progress = busy[MainViewModel.CHECK_ALL]
@@ -59,8 +65,13 @@ fun AppsTab(viewModel: MainViewModel) {
         if (apps.isEmpty()) {
             item { Text("Nothing tracked yet. Add apps from Search, or import installed apps in Settings.") }
         }
-        items(apps, key = { it.ref.key }) { app ->
-            val status = remember(app, refresh, busy[app.ref.key]) { viewModel.status(app) }
+        // Apps with an update come first, then a divider, then the rest; each group is A to Z.
+        items(outdated, key = { it.first.ref.key }) { (app, status) ->
+            val version = remember(app, refresh, busy[app.ref.key]) { viewModel.installedVersion(app) }
+            TrackedCard(app, status, version, busy[app.ref.key], app.ref.key in queued, viewModel)
+        }
+        if (outdated.isNotEmpty() && current.isNotEmpty()) item(key = "divider") { HorizontalDivider() }
+        items(current, key = { it.first.ref.key }) { (app, status) ->
             val version = remember(app, refresh, busy[app.ref.key]) { viewModel.installedVersion(app) }
             TrackedCard(app, status, version, busy[app.ref.key], app.ref.key in queued, viewModel)
         }
