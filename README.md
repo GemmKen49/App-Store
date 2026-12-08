@@ -535,3 +535,23 @@ Do not share authentication tokens, passwords, or other sensitive information in
 ---
 
 *OmniStore — Application management from multiple sources.*
+
+## Permissions
+
+OmniStore requires the following Android permissions:
+
+| Permission | Purpose |
+|---|---|
+| `ACCESS_NETWORK_STATE` | View network connection status. |
+| `FOREGROUND_SERVICE` | Run foreground services. |
+| `FOREGROUND_SERVICE_DATA_SYNC` | Run foreground services for data synchronization. |
+| `INTERNET` | Access the internet and download application files. |
+| `POST_NOTIFICATIONS` | Display notifications. |
+| `QUERY_ALL_PACKAGES` | Query installed applications. |
+| `RECEIVE_BOOT_COMPLETED` | Resume scheduled tasks after device startup. |
+| `REQUEST_DELETE_PACKAGES` | Request permission to uninstall applications. |
+| `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Request exemption from battery optimizations. |
+| `REQUEST_INSTALL_PACKAGES` | Request installation of downloaded applications. |
+| `USE_EXACT_ALARM` | Schedule exact alarms for timed tasks. |
+| `WAKE_LOCK` | Keep the device awake while background operations run. |
+| `com.personal.omnistore.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Protect dynamically registered, non-exported broadcast receivers. |
