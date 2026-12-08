@@ -88,6 +88,12 @@ Pictures/OmniStore. Direct links have no changelog, description or previews.
 - **Back up / Restore** covers the app list, repositories and the Wi-Fi setting, never sign-ins.
   Restoring only adds what is missing.
 
+## App size
+
+Release builds are shrunk with R8 (unused code and resources removed) and only English
+translations are kept. If a shrunk build crashes or a screen misbehaves, send me the error and
+I will adjust `app/proguard-rules.pro`; setting `isMinifyEnabled = false` restores the old build.
+
 ## GitHub sign-in
 
 Either create a token at <https://github.com/settings/tokens/new> with no scopes and paste it, or

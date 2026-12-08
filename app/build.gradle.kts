@@ -20,6 +20,11 @@ android {
         versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
     }
 
+    // The app is English only, so translations bundled in libraries are dropped.
+    androidResources {
+        localeFilters += listOf("en")
+    }
+
     signingConfigs {
         if (keystorePath != null && keystorePassword != null) {
             create("personal") {
@@ -33,7 +38,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Shrinking removes unused library code and resources, the biggest saving in size.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("personal") ?: signingConfigs.getByName("debug")
         }
     }
@@ -49,7 +57,12 @@ android {
         compose = true
     }
     packaging {
-        resources.excludes += setOf("META-INF/{AL2.0,LGPL2.1}", "META-INF/DEPENDENCIES")
+        resources.excludes += setOf(
+            "META-INF/{AL2.0,LGPL2.1}",
+            "META-INF/DEPENDENCIES",
+            "DebugProbesKt.bin",
+            "kotlin-tooling-metadata.json",
+        )
     }
     lint {
         // QUERY_ALL_PACKAGES is intentional: this app is never published to a store.
