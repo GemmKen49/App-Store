@@ -18,11 +18,8 @@ android {
         targetSdk = 35
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
-    }
-
-    // The app is English only, so translations bundled in libraries are dropped.
-    androidResources {
-        localeFilters += listOf("en")
+        // The app is English only, so translations bundled in libraries are dropped.
+        resourceConfigurations += "en"
     }
 
     signingConfigs {
