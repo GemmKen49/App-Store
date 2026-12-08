@@ -91,6 +91,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Installs an APK or ZIP that another app opened or shared with OmniStore. */
+    fun installFile(uri: Uri) {
+        val id = "file:${uri.hashCode()}"
+        task(id, "Installing file") {
+            container.report("Preparing the install")
+            container.installLocal(uri) { container.setBusy(id, it) }
+        }
+    }
+
     fun setNightlyCheck(enabled: Boolean) = container.scheduler.setEnabled(enabled)
 
     val canUseExactAlarms: Boolean get() = container.scheduler.canUseExactAlarms

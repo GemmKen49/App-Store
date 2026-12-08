@@ -291,5 +291,22 @@ class CoreTest {
         assertEquals("Other files", groups.last().versions.single().version)
     }
 
+    @Test
+    fun picksApksFromArchives() {
+        val abis = listOf("arm64-v8a", "armeabi-v7a")
+        assertEquals(true, ZipApks.isApk(listOf("AndroidManifest.xml", "classes.dex")))
+        assertEquals(listOf("app.apk"), ZipApks.choose(listOf("readme.txt", "app.apk", "__MACOSX/._app.apk"), abis))
+        assertEquals(
+            listOf("com.a.apk", "config.en.apk", "config.arm64_v8a.apk"),
+            ZipApks.choose(listOf("config.en.apk", "config.x86.apk", "com.a.apk", "config.arm64_v8a.apk"), abis),
+        )
+        assertEquals(
+            listOf("splits/base-master.apk", "splits/base-arm64_v8a.apk"),
+            ZipApks.choose(listOf("splits/base-master.apk", "splits/base-arm64_v8a.apk", "splits/base-x86.apk", "standalones/s.apk"), abis),
+        )
+        assertEquals(listOf("app-arm64-v8a.apk"), ZipApks.choose(listOf("app-x86.apk", "app-arm64-v8a.apk"), abis))
+        assertEquals(emptyList<String>(), ZipApks.choose(listOf("notes.txt"), abis))
+    }
+
     private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()
 }

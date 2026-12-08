@@ -88,6 +88,14 @@ Pictures/OmniStore. Direct links have no changelog, description or previews.
 - **Back up / Restore** covers the app list, repositories and the Wi-Fi setting, never sign-ins.
   Restoring only adds what is missing.
 
+## Installing files
+
+OmniStore also appears in "Open with" and "Share" for APK and ZIP files, so it can be the only
+app with the "install unknown apps" permission. A ZIP may hold one APK, a base APK with its
+splits (APKS or XAPK style), or several builds, from which the best match for your phone is
+chosen. Android's normal installer still asks for confirmation. Game data (OBB) inside XAPK
+files is not installed.
+
 ## App size
 
 Release builds are shrunk with R8 (unused code and resources removed) and only English

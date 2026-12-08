@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import com.personal.omnistore.background.CheckScheduler
 import com.personal.omnistore.background.Notifications
@@ -21,6 +22,7 @@ import com.personal.omnistore.core.SpeedMeter
 import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.core.UpdateStatus
 import com.personal.omnistore.core.Versions
+import com.personal.omnistore.core.ZipApks
 import com.personal.omnistore.data.AppSettings
 import com.personal.omnistore.data.AppSource
 import com.personal.omnistore.data.DeviceProperties
@@ -42,6 +44,8 @@ import com.personal.omnistore.install.InstalledApps
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipException
+import java.util.zip.ZipFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +73,7 @@ class OmniApp : Application() {
 
 /** Manual dependency wiring; the app is small enough not to need a DI library. */
 class AppContainer(context: Context) {
+    private val appContext = context
     private val abis = Build.SUPPORTED_ABIS.toList()
     private val http = Http()
     // Not in the cache folder: Android may empty that, which would lose partial downloads.
@@ -319,6 +324,65 @@ class AppContainer(context: Context) {
         return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
     }
 
+    /** Installs an APK, or the best APK set inside a ZIP, that was opened with OmniStore. */
+    suspend fun installLocal(uri: Uri, onProgress: (String) -> Unit) {
+        val id = Hashes.sha256(uri.toString().toByteArray()).take(16)
+        val app = TrackedApp(AppRef(SourceType.DIRECT, "file:$id"), "Opened file")
+        val folder = folder(app.ref.key)
+        val files = withContext(Dispatchers.IO) {
+            folder.deleteRecursively()
+            folder.mkdirs()
+            onProgress("Reading the file")
+            val source = File(folder, "source")
+            val input = requireNotNull(appContext.contentResolver.openInputStream(uri)) { "Could not read that file" }
+            input.use { stream -> source.outputStream().use { stream.copyTo(it) } }
+            unpack(source, folder)
+        }
+        val packages = files.mapNotNull { installed.archivePackageName(it.absolutePath) }.distinct()
+        if (packages.size > 1) {
+            deleteDownloads(app.ref.key)
+            error("That archive holds several different apps")
+        }
+        handOver(app, Release(versionName = "file", marker = "file"), files, true, onProgress)
+    }
+
+    private fun unpack(source: File, folder: File): List<File> {
+        val names = try {
+            ZipFile(source).use { zip -> zip.entries().asSequence().filterNot { it.isDirectory }.map { it.name }.toList() }
+        } catch (_: ZipException) {
+            throw IOException("That file is not an APK or a ZIP archive")
+        }
+        if (ZipApks.isApk(names)) {
+            val apk = File(folder, "0.apk")
+            if (!source.renameTo(apk)) throw IOException("Could not prepare the file")
+            return listOf(apk)
+        }
+        val chosen = ZipApks.choose(names, Build.SUPPORTED_ABIS.toList())
+        if (chosen.isEmpty()) throw IOException("No APK found inside that archive")
+        val files = ZipFile(source).use { zip ->
+            chosen.mapIndexed { index, name ->
+                val target = File(folder, "$index.apk")
+                var total = 0L
+                // Entry names are never used as paths, and the size is capped against zip bombs.
+                zip.getInputStream(zip.getEntry(name)).use { input ->
+                    target.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > MAX_UNPACKED_BYTES) throw IOException("That archive is too large")
+                            output.write(buffer, 0, read)
+                        }
+                    }
+                }
+                target
+            }
+        }
+        source.delete()
+        return files
+    }
+
     private suspend fun handOver(
         app: TrackedApp,
         release: Release,
@@ -441,6 +505,7 @@ class AppContainer(context: Context) {
     }
 
     companion object {
+        private const val MAX_UNPACKED_BYTES = 3L * 1024 * 1024 * 1024
         const val CHECK_ALL = "check-all"
         private const val CONFIRM_TIMEOUT_MS = 5 * 60 * 1000L
     }
