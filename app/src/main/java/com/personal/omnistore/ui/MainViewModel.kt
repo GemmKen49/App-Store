@@ -228,6 +228,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setWifiOnly(value: Boolean) = container.settings.setWifiOnly(value)
 
+    val nightlyWifiOnly = container.settings.nightlyWifiOnly
+
+    fun setNightlyWifiOnly(value: Boolean) = container.settings.setNightlyWifiOnly(value)
+
     fun exportBackup(uri: Uri) = task(BACKUP, "Saving backup") {
         val text = container.backup()
         withContext(Dispatchers.IO) {

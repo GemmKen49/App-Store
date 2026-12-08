@@ -226,7 +226,9 @@ class CoreTest {
     fun readsDetailsFromEachFormat() {
         val releases = """[{"tag_name":"v2","body":"Fixed","assets":[{"name":"a.apk","browser_download_url":"https://x/a.apk","size":3}]}]"""
         assertEquals("Fixed", GitHubParser.releaseNotes(releases, "v2"))
-        assertEquals("v2 · a.apk", GitHubParser.apkOptions(releases).single().label)
+        val option = GitHubParser.apkOptions(releases).single()
+        assertEquals("a.apk", option.label)
+        assertEquals("v2", option.version)
         assertEquals("hi", GitHubParser.readme("""{"content":"aGk=\n"}"""))
         val index = """{"packages":{"a.b":{"metadata":{"icon":{"en-US":{"name":"/i.png"}},
             "screenshots":{"phone":{"en-US":[{"name":"/s.png"}]}},"description":{"en-US":"D"}},
@@ -274,6 +276,19 @@ class CoreTest {
         assertEquals(true, data.wifiOnly)
         assertEquals(true, runCatching { Backup.read("{}") }.isFailure)
         assertEquals("v1+2", GitHubParser.tagOfDownload("https://github.com/o/r/releases/download/v1+2/a.apk"))
+    }
+
+    @Test
+    fun groupsFilesByVersionSeries() {
+        fun file(version: String, name: String = "x.apk") = ManualOption(name, null, "$version/$name", version)
+        val groups = VersionGroups.group(
+            listOf(file("1.2.1"), file("1.10.0"), file("1.2.3", "a.apk"), file("1.2.3", "b.apk"), file("1.2.2"), file("", "misc.apk")),
+        )
+        assertEquals(listOf("1.10", "1.2", "Other"), groups.map { it.name })
+        assertEquals(listOf("1.2.3", "1.2.2", "1.2.1"), groups[1].versions.map { it.version })
+        assertEquals(2, groups[1].versions.first().files.size)
+        assertEquals(listOf(true, false), groups.flatMap { it.versions }.take(2).map { it.latest })
+        assertEquals("Other files", groups.last().versions.single().version)
     }
 
     private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()

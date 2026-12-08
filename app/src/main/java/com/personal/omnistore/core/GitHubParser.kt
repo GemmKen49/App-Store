@@ -54,12 +54,12 @@ object GitHubParser {
         .filterNot { it.flag("draft") }
         .flatMap { release ->
             val tag = release.string("tag_name").orEmpty()
-            val label = if (release.flag("prerelease")) "$tag (pre-release)" else tag
+            val note = if (release.flag("prerelease")) " (pre-release)" else ""
             release.array("assets")?.map { it.asJsonObject }.orEmpty().mapNotNull { asset ->
                 val name = asset.string("name") ?: return@mapNotNull null
                 val url = asset.string("browser_download_url") ?: return@mapNotNull null
                 if (!name.endsWith(".apk", ignoreCase = true)) return@mapNotNull null
-                ManualOption("$label · $name", asset.long("size"), url)
+                ManualOption("$name$note", asset.long("size"), url, tag)
             }
         }
 

@@ -8,6 +8,7 @@ import com.personal.omnistore.core.FdroidApp
 import com.personal.omnistore.core.FdroidIndexParser
 import com.personal.omnistore.core.FdroidVersion
 import com.personal.omnistore.core.Hashes
+import com.personal.omnistore.core.Links
 import com.personal.omnistore.core.ManualOption
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.RemoteFile
@@ -176,7 +177,12 @@ class FdroidSource(
     }
 
     override suspend fun manualOptions(ref: AppRef): List<ManualOption> = find(ref).second.versions.map {
-        ManualOption("${it.versionName} (${it.versionCode})", it.size.takeIf { size -> size > 0 }, it.versionCode.toString())
+        ManualOption(
+            "${Links.fileName(it.apkPath)} · code ${it.versionCode}",
+            it.size.takeIf { size -> size > 0 },
+            it.versionCode.toString(),
+            it.versionName,
+        )
     }
 
     override suspend fun resolveChoice(ref: AppRef, choice: String?): Release {

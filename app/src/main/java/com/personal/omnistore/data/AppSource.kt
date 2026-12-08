@@ -19,7 +19,12 @@ interface AppSource {
 
     suspend fun manualOptions(ref: AppRef): List<ManualOption> {
         val release = latest(ref)
-        return listOf(ManualOption(release.versionName, release.files.mapNotNull { it.size }.sum().takeIf { it > 0 }, null))
+        return listOf(ManualOption(
+            "Download",
+            release.files.mapNotNull { it.size }.sum().takeIf { it > 0 },
+            null,
+            release.versionName,
+        ))
     }
 
     /** Resolves a choice from [manualOptions]; null means the newest release. */

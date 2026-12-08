@@ -311,8 +311,12 @@ class AppContainer(context: Context) {
 
     private fun requireAllowedNetwork() {
         if (!settings.wifiOnly.value) return
+        if (!isUnmetered()) throw WaitingForWifi()
+    }
+
+    private fun isUnmetered(): Boolean {
         val capabilities = connectivity.getNetworkCapabilities(connectivity.activeNetwork)
-        if (capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) != true) throw WaitingForWifi()
+        return capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == true
     }
 
     private suspend fun handOver(
@@ -367,9 +371,14 @@ class AppContainer(context: Context) {
     }
 
     /** Checks every tracked app. Anything that failed for a passing reason is retried in an hour. */
-    suspend fun runCheck(includeExcluded: Boolean, onProgress: (String) -> Unit) {
+    suspend fun runCheck(manual: Boolean, onProgress: (String) -> Unit) {
+        if (!manual && settings.nightlyWifiOnly.value && !isUnmetered()) {
+            scheduler.checkFinished(false, "Waiting for Wi-Fi (nightly check is Wi-Fi only), retrying in an hour")
+            return
+        }
         scheduler.checkStarted()
-        fun wanted(app: TrackedApp) = includeExcluded || !app.excluded
+        // Apps switched off for the nightly check are skipped by "Check now" too.
+        fun wanted(app: TrackedApp) = !app.excluded
         val apps = tracked.apps.value.filter(::wanted)
         var retryable = 0
         val problems = mutableListOf<String>()

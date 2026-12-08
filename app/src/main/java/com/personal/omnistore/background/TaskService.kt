@@ -112,6 +112,13 @@ class TaskService : Service() {
             try {
                 val choice = container.queue.choice(key)
                 withContext(Dispatchers.IO) { container.install(app, choice) { progress(key, app.title, it) } }
+                // Look again so the update count reflects what is now installed.
+                try {
+                    container.check(app.ref)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                }
                 container.queue.remove(key)
             } catch (error: CancellationException) {
                 throw error

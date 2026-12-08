@@ -16,4 +16,5 @@ data class AppDetails(
 )
 
 /** One thing that can be downloaded by hand. [choice] tells the source which one. */
-data class ManualOption(val label: String, val size: Long?, val choice: String?)
+/** [version] groups files in the version list; blank when the source gives no version. */
+data class ManualOption(val label: String, val size: Long?, val choice: String?, val version: String = "")

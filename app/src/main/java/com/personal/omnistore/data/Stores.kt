@@ -85,6 +85,13 @@ class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val wifiState = MutableStateFlow(prefs.getBoolean(WIFI_ONLY, false))
     val wifiOnly: StateFlow<Boolean> = wifiState.asStateFlow()
+    private val nightlyState = MutableStateFlow(prefs.getBoolean(NIGHTLY_WIFI_ONLY, false))
+    val nightlyWifiOnly: StateFlow<Boolean> = nightlyState.asStateFlow()
+
+    fun setNightlyWifiOnly(value: Boolean) {
+        nightlyState.value = value
+        prefs.edit().putBoolean(NIGHTLY_WIFI_ONLY, value).apply()
+    }
 
     fun setWifiOnly(value: Boolean) {
         wifiState.value = value
@@ -93,6 +100,7 @@ class AppSettings(context: Context) {
 
     private companion object {
         const val WIFI_ONLY = "wifiOnly"
+        const val NIGHTLY_WIFI_ONLY = "nightlyWifiOnly"
     }
 }
 

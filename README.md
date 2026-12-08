@@ -71,7 +71,7 @@ In the picture viewer: tap hides the controls, pinch or double tap zooms, "Downl
 Pictures/OmniStore. Direct links have no changelog, description or previews.
 
 - **Links:** paste one into Search to open its page. GitHub and web links offer a file name filter.
-- **Version history:** F-Droid repositories (up to ten versions), GitHub releases, and APKs listed
+- **Version history and manual download:** versions are grouped by series (1.2 holds 1.2.3, 1.2.2, ...); tap a version to see its files. Sources: F-Droid repositories (up to ten versions), GitHub releases, and APKs listed
   on a web page. Google Play needs the version code. Android refuses to install an older version
   over a newer one, so uninstall first (this deletes the app's data). The skipped newer version
   is ignored until something newer appears.
@@ -80,6 +80,7 @@ Pictures/OmniStore. Direct links have no changelog, description or previews.
 ## My apps and settings
 
 - **Update all** queues every available update. Android still confirms each one.
+- **Nightly check on Wi-Fi only** (Settings) waits for an unmetered connection, retrying hourly. "Check now" ignores it and skips apps switched off on their own page.
 - **Wi-Fi only** applies to app downloads. A paused install is retried hourly or when you open
   OmniStore.
 - **Import installed apps** matches your apps against your F-Droid repositories and, when signed

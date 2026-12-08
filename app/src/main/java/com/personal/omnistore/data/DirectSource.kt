@@ -25,7 +25,12 @@ class DirectSource(private val http: Http, private val abis: List<String>) : App
         val newest = release.files.first().url
         if (newest == ref.id) return listOf(ManualOption(release.versionName, null, null))
         return Links.apkLinks(http.text(ref.id), ref.id).map {
-            ManualOption(Links.fileName(it), null, it.takeUnless { url -> url == newest })
+            ManualOption(
+                Links.fileName(it),
+                null,
+                it.takeUnless { url -> url == newest },
+                Regex("\\d+(\\.\\d+)+").find(Links.fileName(it))?.value.orEmpty(),
+            )
         }
     }
 

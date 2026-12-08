@@ -76,6 +76,7 @@ import com.personal.omnistore.core.SpeedMeter
 import com.personal.omnistore.core.TextFormat
 import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.core.UpdateStatus
+import com.personal.omnistore.core.VersionGroups
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -257,7 +258,7 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
             if (state.loading) item { CircularProgressIndicator() }
             state.error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
             if (!state.loading) {
-                item { Section("Changelog", details?.changelog ?: "No changelogs") }
+                item { Section("Changelog", details?.changelog ?: "No changelogs", previewLines = 1) }
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HorizontalDivider()
@@ -280,7 +281,7 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
                         }
                     }
                 }
-                item { Section("Description", details?.description ?: "No description") }
+                item { Section("Description", details?.description ?: "No description", previewLines = 3) }
                 item {
                     PermissionSection(
                         listed = details?.permissions ?: readPermissions[key],
@@ -317,17 +318,28 @@ private fun Progress(text: String, fraction: Float?) {
 }
 
 @Composable
-private fun Section(title: String, body: String) {
+private fun Section(title: String, body: String, previewLines: Int) {
+    var expanded by rememberSaveable(title) { mutableStateOf(false) }
+    var overflows by remember(body) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider()
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        LinkedText(body)
+        Row(
+            Modifier.fillMaxWidth().clickable { expanded = !expanded },
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            if (overflows || expanded) {
+                Text(if (expanded) "Show less" else "Show more", color = MaterialTheme.colorScheme.primary)
+            }
+        }
+        LinkedText(body, if (expanded) Int.MAX_VALUE else previewLines) { if (!expanded) overflows = it }
     }
 }
 
 /** Selectable text in which web addresses open the browser. */
 @Composable
-private fun LinkedText(text: String) {
+private fun LinkedText(text: String, maxLines: Int, onOverflow: (Boolean) -> Unit) {
     val color = MaterialTheme.colorScheme.primary
     val annotated = remember(text, color) {
         buildAnnotatedString {
@@ -341,7 +353,14 @@ private fun LinkedText(text: String) {
             append(text.substring(position))
         }
     }
-    SelectionContainer { Text(annotated) }
+    SelectionContainer {
+        Text(
+            annotated,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { onOverflow(it.hasVisualOverflow) },
+        )
+    }
 }
 
 @Composable
@@ -408,6 +427,48 @@ private fun PermissionSection(
     }
 }
 
+/** Series (1.2) hold versions (1.2.3 latest, 1.2.2, ...); a version opens to show its files. */
+@Composable
+private fun VersionList(options: List<ManualOption>, choose: (String?) -> Unit) {
+    val groups = remember(options) { VersionGroups.group(options) }
+    var openSeries by rememberSaveable { mutableStateOf<String?>(null) }
+    var openVersion by rememberSaveable { mutableStateOf<String?>(null) }
+    // The newest series starts open; an empty name means everything was closed by hand.
+    val current = openSeries ?: groups.firstOrNull()?.name
+    groups.forEach { group ->
+        val seriesOpen = group.name == current
+        Row(
+            Modifier.fillMaxWidth().clickable { openSeries = if (seriesOpen) "" else group.name }.padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(group.name, style = MaterialTheme.typography.titleSmall)
+            Text(if (seriesOpen) "▾" else "▸")
+        }
+        if (seriesOpen) {
+            group.versions.forEach { entry ->
+                val expanded = openVersion == entry.version
+                Column(Modifier.padding(start = 16.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { openVersion = if (expanded) null else entry.version }
+                            .padding(vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(if (entry.latest) "${entry.version} · latest" else entry.version)
+                        Text(if (expanded) "▾" else "▸")
+                    }
+                    if (expanded) {
+                        entry.files.forEach { file ->
+                            TextButton(onClick = { choose(file.choice) }) {
+                                Text(listOfNotNull(file.label, file.size?.let(SpeedMeter::size)).joinToString(" · "))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Version history (choosing installs) or manual download (choosing saves). */
 @Composable
 private fun OptionsDialog(
@@ -438,11 +499,7 @@ private fun OptionsDialog(
                 if (isPlay) Text("Google Play lists only the newest version; older ones need their version code.")
                 if (loading) CircularProgressIndicator()
                 if (!loading && options.isEmpty()) Text("Nothing available")
-                options.forEach { option ->
-                    TextButton(onClick = { choose(option.choice) }) {
-                        Text(listOfNotNull(option.label, option.size?.let(SpeedMeter::size)).joinToString(" · "))
-                    }
-                }
+                VersionList(options) { choose(it) }
                 if (isPlay) {
                     OutlinedTextField(
                         value = code,

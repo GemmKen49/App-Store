@@ -74,7 +74,7 @@ private fun Downloads(viewModel: MainViewModel) {
         Switch(checked = wifiOnly, onCheckedChange = viewModel::setWifiOnly)
         Text("Download apps on Wi-Fi only")
     }
-    Text("Applies to unmetered connections. Searching and update checks still use mobile data.")
+    Text("Applies to unmetered connections. Searching works on any connection; update checks have their own switch above.")
 }
 
 @Composable
@@ -163,6 +163,12 @@ private fun NightlyCheck(viewModel: MainViewModel) {
         Text("Check every night at 1:00 and notify me")
     }
     Text("Updates are never installed without you.")
+    val nightlyWifi by viewModel.nightlyWifiOnly.collectAsStateWithLifecycle()
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Switch(checked = nightlyWifi, onCheckedChange = viewModel::setNightlyWifiOnly)
+        Text("Nightly check on Wi-Fi only")
+    }
+    Text("Apps switched off on their own page are skipped, also by Check now.")
     if (schedule.enabled && schedule.nextRun > 0) Text("Next check: ${format(schedule.nextRun)}")
     if (schedule.lastSuccess > 0) Text("Last complete check: ${format(schedule.lastSuccess)}")
     if (schedule.lastResult.isNotEmpty()) Text(schedule.lastResult)

@@ -11,13 +11,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -43,17 +43,15 @@ fun AppsTab(viewModel: MainViewModel) {
         item {
             val progress = busy[MainViewModel.CHECK_ALL]
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = { viewModel.updateAll() },
-                        enabled = updates > 0,
-                        modifier = Modifier.weight(1f),
-                    ) { Text(if (updates > 0) "Update all ($updates)" else "Update all") }
-                    OutlinedButton(
-                        onClick = { viewModel.checkAll() },
-                        enabled = progress == null && apps.isNotEmpty(),
-                        modifier = Modifier.weight(1f),
-                    ) { Text("Check for updates") }
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(if (apps.size == 1) "1 App" else "${apps.size} Apps", style = MaterialTheme.typography.titleMedium)
+                    Button(onClick = { viewModel.updateAll() }, enabled = updates > 0) {
+                        Text(if (updates > 0) "Update all ($updates)" else "Update all")
+                    }
                 }
                 progress?.let { Text(it) }
             }
