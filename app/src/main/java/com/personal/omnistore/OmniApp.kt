@@ -17,6 +17,7 @@ import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.Release
 import com.personal.omnistore.core.ResumableDownload
 import com.personal.omnistore.core.Retry
+import com.personal.omnistore.core.Signatures
 import com.personal.omnistore.core.SourceType
 import com.personal.omnistore.core.SpeedMeter
 import com.personal.omnistore.core.TrackedApp
@@ -182,6 +183,23 @@ class AppContainer(context: Context) {
         if (data.wifiOnly) settings.setWifiOnly(true)
         val skipped = if (data.skipped > 0) ", ${data.skipped} unreadable entries skipped" else ""
         return "Restored ${newApps.size} app(s) and ${newRepos.size} repositories$skipped"
+    }
+
+    private val imageCache = File(appContext.cacheDir, "image_cache")
+
+    private fun sizeOf(directory: File) = directory.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
+
+    /** Space used by downloads and cached pictures. */
+    fun storageUsed(): Long = sizeOf(downloads) + sizeOf(imageCache)
+
+    /** Clears leftovers. Installs that are running or paused keep their files. False if busy saving. */
+    fun clearStorage(): Boolean {
+        val active = busyState.value.keys
+        if (active.any { it.startsWith("save:") || it.startsWith("image:") || it.startsWith("file:") }) return false
+        val keep = (queue.keys.value + active).map { Hashes.sha256(it.toByteArray()) }.toSet()
+        downloads.listFiles()?.filter { it.name !in keep }?.forEach { it.deleteRecursively() }
+        imageCache.deleteRecursively()
+        return true
     }
 
     fun deleteDownloads(key: String) {
@@ -406,6 +424,17 @@ class AppContainer(context: Context) {
             error(
                 "Android cannot install an older version over a newer one. Uninstall the app first " +
                     "(this deletes its data), then choose the version again. The download is kept.",
+            )
+        }
+        if (current != null && Signatures.conflict(
+                files.firstNotNullOfOrNull { installed.archiveSigners(it.absolutePath) },
+                installed.installedSigners(found),
+            )
+        ) {
+            error(
+                "This APK is signed by a different developer or source than the installed $found, so Android " +
+                    "would refuse the update. Install from the source it came from, or uninstall the app " +
+                    "first (this deletes its data). The download is kept.",
             )
         }
         tracked.update(key) {

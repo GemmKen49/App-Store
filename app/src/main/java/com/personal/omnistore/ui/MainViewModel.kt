@@ -100,6 +100,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** A link that another app opened or shared. Pages that are not an app are refused when [directOk] is false. */
+    fun openSharedLink(text: String, directOk: Boolean) {
+        val url = Regex("https://\\S+").find(text)?.value
+        val ref = url?.let { Links.classify(it) }
+        if (url == null || ref == null || (ref.source == SourceType.DIRECT && !directOk)) {
+            container.report("OmniStore can't open that link")
+            return
+        }
+        openLink(url, "")
+    }
+
+    private val storageTick = MutableStateFlow(0)
+    val storageChanged: StateFlow<Int> = storageTick.asStateFlow()
+
+    suspend fun storageUsed(): Long = withContext(Dispatchers.IO) { container.storageUsed() }
+
+    fun clearStorage() {
+        viewModelScope.launch {
+            val cleared = withContext(Dispatchers.IO) { container.clearStorage() }
+            container.report(if (cleared) "Cleared downloads and cached pictures" else "Wait for saves to finish first")
+            storageTick.update { it + 1 }
+        }
+    }
+
     fun setNightlyCheck(enabled: Boolean) = container.scheduler.setEnabled(enabled)
 
     val canUseExactAlarms: Boolean get() = container.scheduler.canUseExactAlarms

@@ -96,6 +96,19 @@ splits (APKS or XAPK style), or several builds, from which the best match for yo
 chosen. Android's normal installer still asks for confirmation. Game data (OBB) inside XAPK
 files is not installed.
 
+## Links, notifications and storage
+
+- **Links:** GitHub, F-Droid, IzzyOnDroid and Google Play app links can open in OmniStore (choose
+  it in the browser's "Open with" list), and a link shared as text opens its page too. Android 12
+  and newer may need "Open by default" enabled in OmniStore's app info for web links.
+- **Update all** also appears as a button on the "updates available" notification.
+- **Signature check:** before installing over an installed app, the APK's signing certificate is
+  compared with the installed one. A mismatch stops the install with an explanation instead of
+  failing inside Android.
+- **Storage** in Settings shows the space used by downloads and cached pictures and clears it.
+  Running or paused installs keep their files.
+- **Colours** follow your phone's Material You theme on Android 12 and newer.
+
 ## App size
 
 Release builds are shrunk with R8 (unused code and resources removed) and only English

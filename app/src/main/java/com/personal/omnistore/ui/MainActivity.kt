@@ -12,9 +12,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -32,7 +37,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         setContent {
-            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) {
+            MaterialTheme(colorScheme = appColors()) {
                 OmniStoreScreen(viewModel)
             }
         }
@@ -55,8 +60,13 @@ class MainActivity : ComponentActivity() {
             Intent.ACTION_SEND -> stream(intent)
             else -> null
         }
-        // Only content links are read, which the sending app has granted access to.
-        if (shared != null && shared.scheme == "content") viewModel.installFile(shared)
+        when {
+            // Only content links are read, which the sending app has granted access to.
+            shared?.scheme == "content" -> viewModel.installFile(shared)
+            shared?.scheme == "https" -> viewModel.openSharedLink(shared.toString(), directOk = false)
+            intent.action == Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
+                ?.let { viewModel.openSharedLink(it, directOk = true) }
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -69,5 +79,18 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val EXTRA_OPEN_APPS = "open_apps"
+    }
+}
+
+/** The phone's own colours on Android 12 and newer, otherwise the standard palette. */
+@Composable
+private fun appColors(): ColorScheme {
+    val dark = isSystemInDarkTheme()
+    val context = LocalContext.current
+    return when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        dark -> darkColorScheme()
+        else -> lightColorScheme()
     }
 }

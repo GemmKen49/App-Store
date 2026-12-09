@@ -25,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.personal.omnistore.core.SpeedMeter
 import com.personal.omnistore.core.UpdateStatus
 import java.text.DateFormat
 import java.util.Date
@@ -57,6 +59,8 @@ fun SettingsTab(viewModel: MainViewModel) {
         NightlyCheck(viewModel)
         HorizontalDivider()
         Downloads(viewModel)
+        HorizontalDivider()
+        Storage(viewModel)
         HorizontalDivider()
         AppList(viewModel)
         HorizontalDivider()
@@ -77,6 +81,20 @@ private fun Downloads(viewModel: MainViewModel) {
         Text("Download apps on Wi-Fi only")
     }
     Text("Applies to unmetered connections. Searching works on any connection; update checks have their own switch above.")
+}
+
+@Composable
+private fun Storage(viewModel: MainViewModel) {
+    val busy by viewModel.busy.collectAsStateWithLifecycle()
+    val changed by viewModel.storageChanged.collectAsStateWithLifecycle()
+    var used by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(busy.size, changed) { used = viewModel.storageUsed() }
+    Heading("Storage")
+    Text(used?.let { "Downloads and cached pictures: ${SpeedMeter.size(it)}" } ?: "Measuring")
+    Text("Installs that are running or paused keep their files.")
+    Button(onClick = viewModel::clearStorage, enabled = used != 0L, modifier = Modifier.fillMaxWidth()) {
+        Text("Clear downloads")
+    }
 }
 
 @Composable

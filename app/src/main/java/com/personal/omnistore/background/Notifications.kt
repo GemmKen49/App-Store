@@ -66,9 +66,20 @@ class Notifications(private val context: Context) {
         val text = (names + problems).joinToString("\n")
         manager.notify(
             UPDATES_ID,
-            builder(UPDATES, title, text).setContentIntent(openApps()).setAutoCancel(true).build(),
+            builder(UPDATES, title, text).setContentIntent(openApps()).setAutoCancel(true).apply {
+                if (names.isNotEmpty()) addAction(0, "Update all", updateAll())
+            }.build(),
         )
     }
+
+    fun clearUpdates() = manager.cancel(UPDATES_ID)
+
+    private fun updateAll(): PendingIntent = PendingIntent.getForegroundService(
+        context,
+        UPDATE_ALL_REQUEST,
+        Intent(context, TaskService::class.java).setAction(TaskService.ACTION_UPDATE_ALL),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
 
     fun confirmInstall(key: String, packageName: String, confirm: Intent) {
         val pending = PendingIntent.getActivity(
@@ -95,6 +106,7 @@ class Notifications(private val context: Context) {
     companion object {
         const val PROGRESS_ID = 1
         private const val UPDATES_ID = 2
+        private const val UPDATE_ALL_REQUEST = 3
         private const val CONFIRM_ID = 3
         private const val RESULT_ID = 4
         private const val PROGRESS = "progress"

@@ -11,6 +11,8 @@ import com.personal.omnistore.AppContainer
 import com.personal.omnistore.OmniApp
 import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Retry
+import com.personal.omnistore.core.UpdateStatus
+import com.personal.omnistore.core.Versions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -53,6 +55,7 @@ class TaskService : Service() {
                 install(key)
             }
             ACTION_INSPECT -> if (key != null) inspect(key)
+            ACTION_UPDATE_ALL -> updateAll()
             ACTION_CANCEL -> if (key != null) cancelInstall(key)
             ACTION_CHECK -> check(intent?.getBooleanExtra(EXTRA_MANUAL, false) == true)
             ACTION_SAVE -> if (key != null) save(key, intent?.getStringExtra(EXTRA_CHOICE))
@@ -137,6 +140,19 @@ class TaskService : Service() {
         }
     }
 
+    /** The "Update all" notification button: queues every update the nightly check reported. */
+    private fun updateAll() {
+        container.notifications.clearUpdates()
+        container.tracked.apps.value
+            .filter { !it.excluded && Versions.status(it, it.packageName?.let(container.installed::info)) == UpdateStatus.UPDATE_AVAILABLE }
+            .forEach {
+                if (it.ref.key !in jobs) {
+                    container.queue.add(it.ref.key)
+                    install(it.ref.key)
+                }
+            }
+    }
+
     private fun inspect(key: String) = launchTask(key) {
         val app = container.appFor(key) ?: return@launchTask
         try {
@@ -215,6 +231,7 @@ class TaskService : Service() {
         const val ACTION_RESUME = "resume"
         const val ACTION_SAVE = "save"
         const val ACTION_INSPECT = "inspect"
+        const val ACTION_UPDATE_ALL = "update-all"
         const val ACTION_CANCEL_SAVE = "cancel-save"
         private const val EXTRA_KEY = "key"
         private const val EXTRA_CHOICE = "choice"

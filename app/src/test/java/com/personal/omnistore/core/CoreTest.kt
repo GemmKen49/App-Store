@@ -308,5 +308,13 @@ class CoreTest {
         assertEquals(emptyList<String>(), ZipApks.choose(listOf("notes.txt"), abis))
     }
 
+    @Test
+    fun flagsOnlyKnownSignerMismatches() {
+        assertEquals(true, Signatures.conflict(setOf("a"), setOf("b")))
+        assertEquals(false, Signatures.conflict(setOf("a", "b"), setOf("b")))
+        assertEquals(false, Signatures.conflict(null, setOf("b")))
+        assertEquals(false, Signatures.conflict(setOf("a"), emptySet()))
+    }
+
     private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()
 }

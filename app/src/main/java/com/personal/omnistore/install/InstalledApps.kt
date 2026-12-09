@@ -5,6 +5,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import com.personal.omnistore.core.Hashes
 import com.personal.omnistore.core.InstalledInfo
 
 class InstalledApps(context: Context) {
@@ -18,6 +19,41 @@ class InstalledApps(context: Context) {
     }
 
     fun archivePackageName(path: String): String? = packages.getPackageArchiveInfo(path, 0)?.packageName
+
+    /** Fingerprints of the certificates that signed an APK, including older ones after a key change. */
+    fun archiveSigners(path: String): Set<String>? = signers(
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packages.getPackageArchiveInfo(path, PackageManager.GET_SIGNING_CERTIFICATES)
+        } else {
+            @Suppress("DEPRECATION")
+            packages.getPackageArchiveInfo(path, PackageManager.GET_SIGNATURES)
+        },
+    )
+
+    fun installedSigners(packageName: String): Set<String>? = try {
+        signers(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                packages.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            } else {
+                @Suppress("DEPRECATION")
+                packages.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
+            },
+        )
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun signers(info: PackageInfo?): Set<String>? {
+        if (info == null) return null
+        val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val signing = info.signingInfo ?: return null
+            if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
+        } else {
+            info.signatures
+        }
+        return list?.map { Hashes.sha256(it.toByteArray()) }?.toSet()?.takeIf { it.isNotEmpty() }
+    }
 
     fun archiveVersionCode(path: String): Long? = packages.getPackageArchiveInfo(path, 0)?.toInstalled()?.versionCode
 
