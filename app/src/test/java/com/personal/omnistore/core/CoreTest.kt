@@ -316,5 +316,14 @@ class CoreTest {
         assertEquals(false, Signatures.conflict(setOf("a"), emptySet()))
     }
 
+    @Test
+    fun onlyRepositoryLinksAreApps() {
+        assertEquals(SourceType.GITHUB, Links.classify("https://github.com/o/r")?.source)
+        assertEquals(SourceType.GITHUB, Links.classify("https://github.com/o/r/releases")?.source)
+        assertEquals(SourceType.DIRECT, Links.classify("https://github.com/o")?.source)
+        assertEquals(SourceType.DIRECT, Links.classify("https://github.com/orgs/o/people")?.source)
+        assertEquals(SourceType.DIRECT, Links.classify("https://f-droid.org/en/")?.source)
+    }
+
     private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()
 }

@@ -101,14 +101,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** A link that another app opened or shared. Pages that are not an app are refused when [directOk] is false. */
-    fun openSharedLink(text: String, directOk: Boolean) {
+    fun openSharedLink(text: String, directOk: Boolean): Boolean {
         val url = Regex("https://\\S+").find(text)?.value
         val ref = url?.let { Links.classify(it) }
         if (url == null || ref == null || (ref.source == SourceType.DIRECT && !directOk)) {
-            container.report("OmniStore can't open that link")
-            return
+            // A link opened from a browser is handed back to it, so only shared text needs a message.
+            if (directOk) container.report("OmniStore can't open that link")
+            return false
         }
-        openLink(url, "")
+        return openLink(url, "")
     }
 
     private val storageTick = MutableStateFlow(0)

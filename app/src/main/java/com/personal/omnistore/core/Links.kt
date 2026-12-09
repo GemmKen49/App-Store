@@ -13,6 +13,14 @@ object Links {
     fun isPackageName(value: String) = packageName.matches(value)
 
     /** Turns a pasted URL into the matching source. Only HTTPS is accepted. */
+    // First path parts on github.com that are site pages rather than a user or organisation.
+    private val GITHUB_PAGES = setOf(
+        "orgs", "topics", "features", "settings", "marketplace", "sponsors", "apps", "collections", "about",
+        "pricing", "login", "explore", "notifications", "pulls", "issues", "search", "trending", "enterprise",
+        "security", "new", "codespaces", "events", "sitemap", "site", "customer-stories", "solutions",
+        "resources", "contact", "join", "signup", "users", "organizations", "stars", "watching", "readme",
+    )
+
     fun classify(input: String, filter: String? = null): AppRef? {
         val text = input.trim()
         val uri = runCatching { URI(text) }.getOrNull() ?: return null
@@ -22,7 +30,7 @@ object Links {
         val cleanFilter = filter?.trim()?.takeIf { it.isNotEmpty() }
         val isApk = uri.path.orEmpty().endsWith(".apk", ignoreCase = true)
 
-        if (host == "github.com" && parts.size >= 2 && !isApk) {
+        if (host == "github.com" && parts.size >= 2 && !isApk && parts[0].lowercase() !in GITHUB_PAGES) {
             return AppRef(SourceType.GITHUB, "${parts[0]}/${parts[1].removeSuffix(".git")}", filter = cleanFilter)
         }
         if (host == "play.google.com") {
