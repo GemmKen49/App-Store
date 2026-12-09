@@ -5,6 +5,8 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +80,8 @@ import com.personal.omnistore.core.TextFormat
 import com.personal.omnistore.core.TrackedApp
 import com.personal.omnistore.core.UpdateStatus
 import com.personal.omnistore.core.VersionGroups
+import com.personal.omnistore.core.Versions
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -107,6 +112,22 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
     var viewing by rememberSaveable(key) { mutableStateOf<Int?>(null) }
 
     BackHandler(onBack = viewModel::closeDetail)
+
+    // Uninstall first, then install the chosen older version once the app is really gone.
+    var replacing by remember { mutableStateOf<ReplaceRequest?>(null) }
+    var returned by remember { mutableStateOf(false) }
+    val uninstaller = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { returned = true }
+    LaunchedEffect(replacing, returned) {
+        val request = replacing
+        if (request != null && returned) {
+            // The result code differs between Android versions, so look at the phone instead.
+            var tries = 0
+            while (viewModel.isInstalled(packageName) && tries++ < 10) delay(500)
+            if (!viewModel.isInstalled(packageName)) viewModel.installVersion(app, request.choice)
+            replacing = null
+            returned = false
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -296,7 +317,18 @@ fun DetailScreen(state: DetailState, viewModel: MainViewModel) {
     }
 
     state.options?.let { options ->
-        OptionsDialog(app, options, state.optionsLoading, state.optionsInstall, installed, viewModel)
+        OptionsDialog(
+            app, options, state.optionsLoading, state.optionsInstall, installed, installedVersion,
+            onReplace = { choice ->
+                replacing = ReplaceRequest(choice)
+                returned = false
+                @Suppress("DEPRECATION")
+                val uninstall = Intent(Intent.ACTION_DELETE, Uri.fromParts("package", packageName.orEmpty(), null))
+                    .putExtra(Intent.EXTRA_RETURN_RESULT, true)
+                uninstaller.launch(uninstall)
+            },
+            viewModel = viewModel,
+        )
     }
     if (linking) LinkDialog(app, viewModel, onClose = { linking = false })
     val shots = details?.screenshots.orEmpty()
@@ -375,6 +407,8 @@ private fun MenuEntry(text: String, close: () -> Unit, enabled: Boolean = true, 
     )
 }
 
+private class ReplaceRequest(val choice: String?)
+
 @Composable
 private fun ButtonRow(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), content = content)
@@ -429,7 +463,7 @@ private fun PermissionSection(
 
 /** Series (1.2) hold versions (1.2.3 latest, 1.2.2, ...); a version opens to show its files. */
 @Composable
-private fun VersionList(options: List<ManualOption>, choose: (String?) -> Unit) {
+private fun VersionList(options: List<ManualOption>, choose: (ManualOption) -> Unit) {
     val groups = remember(options) { VersionGroups.group(options) }
     var openSeries by rememberSaveable { mutableStateOf<String?>(null) }
     var openVersion by rememberSaveable { mutableStateOf<String?>(null) }
@@ -458,7 +492,7 @@ private fun VersionList(options: List<ManualOption>, choose: (String?) -> Unit) 
                     }
                     if (expanded) {
                         entry.files.forEach { file ->
-                            TextButton(onClick = { choose(file.choice) }) {
+                            TextButton(onClick = { choose(file) }) {
                                 Text(listOfNotNull(file.label, file.size?.let(SpeedMeter::size)).joinToString(" · "))
                             }
                         }
@@ -477,12 +511,45 @@ private fun OptionsDialog(
     loading: Boolean,
     install: Boolean,
     installed: Boolean,
+    installedVersion: String?,
+    onReplace: (String?) -> Unit,
     viewModel: MainViewModel,
 ) {
     var code by rememberSaveable { mutableStateOf("") }
+    var confirm by remember { mutableStateOf<ManualOption?>(null) }
     val isPlay = app.ref.source == SourceType.PLAY
-    fun choose(choice: String?) {
-        if (install) viewModel.installVersion(app, choice) else viewModel.download(app, choice)
+    fun choose(option: ManualOption) {
+        // Android refuses an older version over a newer one, so that case needs an uninstall first.
+        val older = install && installed &&
+            (option.version.isBlank() || installedVersion == null || Versions.compare(option.version, installedVersion) < 0)
+        when {
+            older -> confirm = option
+            install -> viewModel.installVersion(app, option.choice)
+            else -> viewModel.download(app, option.choice)
+        }
+    }
+    confirm?.let { option ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("Uninstall and install this version?") },
+            text = {
+                Text(
+                    "Android will not install ${option.version.ifBlank { option.label }} over the newer version " +
+                        "that is installed. OmniStore can uninstall ${app.title} now (Android asks you to confirm) " +
+                        "and then install it. This permanently deletes the app's data and settings, so back up " +
+                        "anything you need first. The download starts after the uninstall. If this version is " +
+                        "actually newer, cancel and use Update instead.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    viewModel.closeOptions()
+                    onReplace(option.choice)
+                }) { Text("Uninstall and install") }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Cancel") } },
+        )
     }
     AlertDialog(
         onDismissRequest = { viewModel.closeOptions() },
@@ -492,7 +559,7 @@ private fun OptionsDialog(
                 Text(
                     when {
                         !install -> "Saves the APK to Download/OmniStore without installing."
-                        installed -> "To go back to an older version, uninstall the app first. This deletes its data."
+                        installed -> "Choosing an older version uninstalls the app first, which deletes its data. You confirm each step."
                         else -> "Choose a version to install."
                     },
                 )
@@ -508,7 +575,7 @@ private fun OptionsDialog(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     )
-                    TextButton(onClick = { choose(code) }, enabled = code.isNotEmpty()) { Text("Use this version") }
+                    TextButton(onClick = { choose(ManualOption("Version code $code", null, code)) }, enabled = code.isNotEmpty()) { Text("Use this version") }
                 }
             }
         },

@@ -325,5 +325,13 @@ class CoreTest {
         assertEquals(SourceType.DIRECT, Links.classify("https://f-droid.org/en/")?.source)
     }
 
+    @Test
+    fun readsTheAccountEmailFromThePage() {
+        assertEquals("a.b@gmail.com", AuthParsing.email("\"a.b@gmail.com\""))
+        assertNull(AuthParsing.email("null"))
+        assertNull(AuthParsing.email(null))
+        assertNull(AuthParsing.email("\"not an email\""))
+    }
+
     private fun createTempDirectory(): File = java.nio.file.Files.createTempDirectory("omni").toFile()
 }

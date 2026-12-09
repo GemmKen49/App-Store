@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
-            handle(intent, fresh = true)
+            handle(intent)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
             ) {
@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handle(intent, fresh = false)
+        handle(intent)
     }
 
     override fun onResume() {
@@ -53,7 +53,7 @@ class MainActivity : ComponentActivity() {
         viewModel.resumeInstalls()
     }
 
-    private fun handle(intent: Intent, fresh: Boolean) {
+    private fun handle(intent: Intent) {
         if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) viewModel.requestOpenApps()
         val shared = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
@@ -63,23 +63,9 @@ class MainActivity : ComponentActivity() {
         when {
             // Only content links are read, which the sending app has granted access to.
             shared?.scheme == "content" -> viewModel.installFile(shared)
-            shared?.scheme == "https" && !viewModel.openSharedLink(shared.toString(), directOk = false) -> {
-                // Not an app page (a GitHub profile, say), so the browser gets it back.
-                openInBrowser(shared)
-                if (fresh) finish() else moveTaskToBack(true)
-            }
             intent.action == Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-                ?.let { viewModel.openSharedLink(it, directOk = true) }
+                ?.let { viewModel.openSharedLink(it) }
         }
-    }
-
-    private fun openInBrowser(uri: Uri) {
-        // An address OmniStore does not claim resolves to the default browser.
-        val browser = packageManager
-            .resolveActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")), PackageManager.MATCH_DEFAULT_ONLY)
-            ?.activityInfo?.packageName
-            ?.takeIf { it != packageName }
-        runCatching { startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage(browser)) }
     }
 
     @Suppress("DEPRECATION")

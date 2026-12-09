@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -229,13 +230,40 @@ private fun PlayAccount(viewModel: MainViewModel) {
     val progress = busy[MainViewModel.PLAY]
     val context = LocalContext.current
     var email by rememberSaveable { mutableStateOf("") }
+    // Only needed when Google's page does not reveal the account. Not saveable, like the token.
+    var pendingToken by remember { mutableStateOf<String?>(null) }
+    var typedEmail by remember { mutableStateOf("") }
     // Deliberately not saveable: the token should not end up in saved instance state.
     var token by remember { mutableStateOf("") }
     var manual by rememberSaveable { mutableStateOf(false) }
     val googleLogin = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        val address = result.data?.getStringExtra(GoogleLoginActivity.EXTRA_EMAIL)
+        val address = result.data?.getStringExtra(GoogleLoginActivity.EXTRA_EMAIL).orEmpty()
         val oauth = result.data?.getStringExtra(GoogleLoginActivity.EXTRA_TOKEN)
-        if (address != null && oauth != null) viewModel.signInWithGoogle(address, oauth)
+        if (oauth != null) {
+            if (address.contains('@')) viewModel.signInWithGoogle(address, oauth) else pendingToken = oauth
+        }
+    }
+    pendingToken?.let { oauth ->
+        AlertDialog(
+            onDismissRequest = { pendingToken = null },
+            title = { Text("Account email") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Google's page did not show which account signed in. Type its email to finish.")
+                    Field(typedEmail, { typedEmail = it }, "Account email")
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.signInWithGoogle(typedEmail.trim(), oauth)
+                        pendingToken = null
+                    },
+                    enabled = typedEmail.contains('@'),
+                ) { Text("Sign in") }
+            },
+            dismissButton = { TextButton(onClick = { pendingToken = null }) { Text("Cancel") } },
+        )
     }
 
     Heading("Google Play account")
@@ -245,15 +273,15 @@ private fun PlayAccount(viewModel: MainViewModel) {
         Text("Signed in as $signedIn")
         Button(onClick = viewModel::signOutPlay, enabled = progress == null) { Text("Sign out") }
     } else {
-        Field(email, { email = it }, "Spare account email")
         Button(
-            onClick = { googleLogin.launch(GoogleLoginActivity.intent(context, email.trim())) },
-            enabled = progress == null && email.contains('@'),
+            onClick = { googleLogin.launch(GoogleLoginActivity.intent(context)) },
+            enabled = progress == null,
         ) { Text(progress ?: "Sign in with Google") }
         TextButton(onClick = { manual = !manual }) {
             Text(if (manual) "Hide manual sign-in" else "Use an AAS token instead")
         }
         if (manual) {
+            Field(email, { email = it }, "Account email")
             Field(token, { token = it }, "AAS token (aas_et/…)", secret = true)
             Button(
                 onClick = { viewModel.signInPlay(email, token) },

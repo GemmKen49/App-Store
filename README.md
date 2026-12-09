@@ -34,7 +34,7 @@ If the push step is refused, set **Settings → Actions → General → Workflow
 ## Using the app
 
 - **Install permission:** Settings → Allow installs. Android asks you to confirm each install.
-- **Google Play:** enter a spare account's email, tap "Sign in with Google", sign in on Google's
+- **Google Play:** tap "Sign in with Google", sign in on Google's
   page and tap "I agree". No Google services are needed. Never use your main account.
   Only free apps, or apps that account already has, can download.
 - **Google Play search** reads the public Play website, then looks up names with your account.
@@ -73,8 +73,9 @@ Pictures/OmniStore. Direct links have no changelog, description or previews.
 - **Links:** paste one into Search to open its page. GitHub and web links offer a file name filter.
 - **Version history and manual download:** versions are grouped by series (1.2 holds 1.2.3, 1.2.2, ...); tap a version to see its files. Sources: F-Droid repositories (up to ten versions), GitHub releases, and APKs listed
   on a web page. Google Play needs the version code. Android refuses to install an older version
-  over a newer one, so uninstall first (this deletes the app's data). The skipped newer version
-  is ignored until something newer appears.
+  over a newer one, so choosing an older version asks for a warning confirmation, then uninstalls the
+  app (you confirm in Android's own dialog, and its data is deleted) and installs that version. The
+  skipped newer version is ignored until something newer appears.
 - **Permissions:** F-Droid lists them; for other sources you can download the APK to read them.
 
 ## My apps and settings
@@ -98,9 +99,7 @@ files is not installed.
 
 ## Links, notifications and storage
 
-- **Links:** GitHub, F-Droid, IzzyOnDroid and Google Play app links can open in OmniStore (choose
-  it in the browser's "Open with" list), and a link shared as text opens its page too. Android 12
-  and newer may need "Open by default" enabled in OmniStore's app info for web links.
+- **Links:** share a link as text to OmniStore (from a browser, for example) to open its page.
 - **Update all** also appears as a button on the "updates available" notification.
 - **Signature check:** before installing over an installed app, the APK's signing certificate is
   compared with the installed one. A mismatch stops the install with an explanation instead of

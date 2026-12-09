@@ -32,7 +32,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.personal.omnistore.core.AuthParsing
+import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /** Shows Google's own sign-in page and returns the one-time token it sets as a cookie. */
 class GoogleLoginActivity : ComponentActivity() {
@@ -42,7 +44,6 @@ class GoogleLoginActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val email = intent.getStringExtra(EXTRA_EMAIL).orEmpty()
         setContent {
             MaterialTheme(colorScheme = lightColorScheme()) {
                 val view = remember {
@@ -71,7 +72,14 @@ class GoogleLoginActivity : ComponentActivity() {
                         delay(700)
                         val token = AuthParsing.oauthToken(CookieManager.getInstance().getCookie(SIGN_IN_URL))
                         if (token != null) {
-                            setResult(RESULT_OK, Intent().putExtra(EXTRA_EMAIL, email).putExtra(EXTRA_TOKEN, token))
+                            // The page shows which account signed in; if it cannot be read, Settings asks.
+                            var email: String? = null
+                            for (attempt in 1..5) {
+                                email = readEmail(view)
+                                if (email != null) break
+                                delay(400)
+                            }
+                            setResult(RESULT_OK, Intent().putExtra(EXTRA_EMAIL, email.orEmpty()).putExtra(EXTRA_TOKEN, token))
                             finish()
                             break
                         }
@@ -80,12 +88,18 @@ class GoogleLoginActivity : ComponentActivity() {
                 Column(Modifier.fillMaxSize().background(Color.White).safeDrawingPadding()) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { finish() }) { Text("Cancel") }
-                        Text("Sign in as $email, then tap I agree", color = Color.Black)
+                        Text("Sign in, then tap I agree", color = Color.Black)
                     }
                     AndroidView(factory = { view }, modifier = Modifier.weight(1f).fillMaxWidth())
                 }
             }
         }
+    }
+
+    private suspend fun readEmail(web: WebView): String? = suspendCancellableCoroutine { continuation ->
+        web.evaluateJavascript(
+            "(function(){var e=document.getElementById('profileIdentifier');return e?(e.innerText||e.innerHTML):null;})();",
+        ) { continuation.resume(AuthParsing.email(it)) }
     }
 
     override fun onDestroy() {
@@ -100,7 +114,6 @@ class GoogleLoginActivity : ComponentActivity() {
         const val EXTRA_TOKEN = "oauth_token"
         private const val SIGN_IN_URL = "https://accounts.google.com/EmbeddedSetup"
 
-        fun intent(context: Context, email: String): Intent =
-            Intent(context, GoogleLoginActivity::class.java).putExtra(EXTRA_EMAIL, email)
+        fun intent(context: Context): Intent = Intent(context, GoogleLoginActivity::class.java)
     }
 }

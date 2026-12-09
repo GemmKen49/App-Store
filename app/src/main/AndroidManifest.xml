@@ -58,26 +58,6 @@
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
-            <!-- Links to apps on GitHub, F-Droid, IzzyOnDroid and Google Play -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="github.com" />
-                <data android:host="www.github.com" />
-                <data android:host="f-droid.org" />
-                <data android:host="www.f-droid.org" />
-                <data android:host="apt.izzysoft.de" />
-            </intent-filter>
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="https" />
-                <data android:host="play.google.com" />
-                <data android:pathPrefix="/store/apps/details" />
-            </intent-filter>
             <!-- A link shared as text, for example from a browser -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
