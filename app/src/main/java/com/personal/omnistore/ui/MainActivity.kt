@@ -3,7 +3,6 @@ package com.personal.omnistore.ui
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -55,26 +54,11 @@ class MainActivity : ComponentActivity() {
 
     private fun handle(intent: Intent) {
         if (intent.getBooleanExtra(EXTRA_OPEN_APPS, false)) viewModel.requestOpenApps()
-        val shared = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> stream(intent)
-            else -> null
-        }
-        when {
-            // Only content links are read, which the sending app has granted access to.
-            shared?.scheme == "content" -> viewModel.installFile(shared)
-            intent.action == Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT)
-                ?.let { viewModel.openSharedLink(it) }
+        // A link shared as text opens its page. Files go to InstallFileActivity, which has no full screen.
+        if (intent.action == Intent.ACTION_SEND) {
+            intent.getStringExtra(Intent.EXTRA_TEXT)?.let { viewModel.openSharedLink(it) }
         }
     }
-
-    @Suppress("DEPRECATION")
-    private fun stream(intent: Intent): Uri? =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        }
 
     companion object {
         const val EXTRA_OPEN_APPS = "open_apps"
@@ -83,7 +67,7 @@ class MainActivity : ComponentActivity() {
 
 /** The phone's own colours on Android 12 and newer, otherwise the standard palette. */
 @Composable
-private fun appColors(): ColorScheme {
+internal fun appColors(): ColorScheme {
     val dark = isSystemInDarkTheme()
     val context = LocalContext.current
     return when {

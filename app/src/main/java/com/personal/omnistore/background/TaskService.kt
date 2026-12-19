@@ -7,12 +7,15 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import com.personal.omnistore.AppContainer
 import com.personal.omnistore.OmniApp
 import com.personal.omnistore.core.Errors
 import com.personal.omnistore.core.Retry
 import com.personal.omnistore.core.UpdateStatus
 import com.personal.omnistore.core.Versions
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -21,16 +24,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** Foreground service that keeps the app alive while it installs or checks for updates. */
 class TaskService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    /** One install at a time, so confirmation prompts never pile up. */
-    private val installLock = Mutex()
+    private val titles = ConcurrentHashMap<String, String>()
+    private val lastNotified = AtomicLong(0)
 
     /** Only touched on the main thread. */
     private val jobs = mutableMapOf<String, Job>()
@@ -91,6 +92,7 @@ class TaskService : Service() {
                 block()
             } finally {
                 jobs.remove(id)
+                titles.remove(id)
                 container.setBusy(id, null)
                 stopIfIdle()
             }
@@ -99,9 +101,15 @@ class TaskService : Service() {
         job.start()
     }
 
+    /** Called from several downloads at once, so the notification lists them all and is refreshed gently. */
     private fun progress(id: String, title: String, text: String) {
+        titles[id] = title
         container.setBusy(id, text)
-        container.notifications.showProgress("$title: $text")
+        val now = SystemClock.elapsedRealtime()
+        val last = lastNotified.get()
+        if (now - last < NOTIFY_EVERY_MS || !lastNotified.compareAndSet(last, now)) return
+        val lines = container.busy.value.mapNotNull { (task, state) -> titles[task]?.let { "$it: $state" } }
+        container.notifications.showProgress(lines.joinToString("\n").ifEmpty { "$title: $text" })
     }
 
     private fun install(key: String) = launchTask(key) {
@@ -110,33 +118,31 @@ class TaskService : Service() {
             container.queue.remove(key)
             return@launchTask
         }
-        container.setBusy(key, "Waiting")
-        installLock.withLock {
+        container.setBusy(key, "Starting")
+        try {
+            val choice = container.queue.choice(key)
+            withContext(Dispatchers.IO) { container.install(app, choice) { progress(key, app.title, it) } }
+            // Look again so the update count reflects what is now installed.
             try {
-                val choice = container.queue.choice(key)
-                withContext(Dispatchers.IO) { container.install(app, choice) { progress(key, app.title, it) } }
-                // Look again so the update count reflects what is now installed.
-                try {
-                    container.check(app.ref)
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                }
-                container.queue.remove(key)
+                container.check(app.ref)
             } catch (error: CancellationException) {
                 throw error
-            } catch (error: Throwable) {
-                val reason = error.message ?: Errors.detail(error)
-                val text = if (Retry.isTransient(error)) {
-                    container.scheduler.resumeLater()
-                    "${app.title}: download paused, retrying in an hour. $reason"
-                } else {
-                    container.queue.remove(key)
-                    "${app.title}: $reason"
-                }
-                container.report(text)
-                container.notifications.installResult(key, text)
+            } catch (_: Exception) {
             }
+            container.queue.remove(key)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            val reason = error.message ?: Errors.detail(error)
+            val text = if (Retry.isTransient(error)) {
+                container.scheduler.resumeLater()
+                "${app.title}: download paused, retrying in an hour. $reason"
+            } else {
+                container.queue.remove(key)
+                "${app.title}: $reason"
+            }
+            container.report(text)
+            container.notifications.installResult(key, text)
         }
     }
 
@@ -239,6 +245,7 @@ class TaskService : Service() {
 
         fun saveId(key: String) = "save:$key"
         private const val MAX_AWAKE_MS = 6 * 60 * 60 * 1000L
+        private const val NOTIFY_EVERY_MS = 500L
 
         fun start(
             context: Context,

@@ -55,6 +55,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -185,6 +189,10 @@ class AppContainer(context: Context) {
         return "Restored ${newApps.size} app(s) and ${newRepos.size} repositories$skipped"
     }
 
+    /** Several apps download at once, but Android's confirmation prompts are handled one at a time. */
+    private val downloadSlots = Semaphore(PARALLEL_DOWNLOADS)
+    private val installLock = Mutex()
+
     private val imageCache = File(appContext.cacheDir, "image_cache")
 
     private fun sizeOf(directory: File) = directory.walkBottomUp().filter { it.isFile }.sumOf { it.length() }
@@ -215,12 +223,16 @@ class AppContainer(context: Context) {
     suspend fun install(app: TrackedApp, choice: String?, onProgress: (String) -> Unit) {
         val ref = app.ref
         val folder = folder(ref.key)
+        var prepared: Pair<Release, List<File>>? = null
         withRetries(folder, onProgress) {
             onProgress(if (choice == null) "Looking up the latest version" else "Looking up that version")
             val release = source(ref.source).resolveChoice(ref, choice)
-            val files = download(ref.key, ref, release, folder, onProgress)
-            handOver(app, release, files, choice != null, onProgress)
+            prepared = release to download(ref.key, ref, release, folder, onProgress)
         }
+        val (release, files) = requireNotNull(prepared)
+        // Only the confirmation is one at a time; other downloads carry on while this one waits.
+        if (installLock.isLocked) onProgress("Downloaded, waiting for the other installs to be confirmed")
+        installLock.withLock { handOver(app, release, files, choice != null, onProgress) }
     }
 
     /** Downloads without installing and copies the files to the phone's Download folder. */
@@ -314,21 +326,24 @@ class AppContainer(context: Context) {
         requireAllowedNetwork()
         val meter = SpeedMeter()
         var finished = 0L
-        return release.files.mapIndexed { index, remote ->
-            val target = File(folder, "$index-${Hashes.sha256(remote.name.toByteArray()).take(12)}.apk")
-            val part = if (release.files.size > 1) " ${index + 1}/${release.files.size}" else ""
-            http.download(remote.url, target, remote.sha256, ref.source == SourceType.PLAY) { done, total ->
-                val overall = if (wholeSize != null) finished + done else done
-                val size = wholeSize ?: total
-                meter.update(overall, size, System.nanoTime() / 1_000_000)?.let { sample ->
-                    // The phone may have moved to mobile data since the download began.
-                    if (done < total || total <= 0) requireAllowedNetwork()
-                    sample.fraction?.let { value -> fractionState.update { it + (taskId to value) } }
-                    onProgress("Downloading$part: ${sample.describe()}")
+        if (downloadSlots.availablePermits == 0) onProgress("Waiting for a free download slot")
+        return downloadSlots.withPermit {
+            release.files.mapIndexed { index, remote ->
+                val target = File(folder, "$index-${Hashes.sha256(remote.name.toByteArray()).take(12)}.apk")
+                val part = if (release.files.size > 1) " ${index + 1}/${release.files.size}" else ""
+                http.download(remote.url, target, remote.sha256, ref.source == SourceType.PLAY) { done, total ->
+                    val overall = if (wholeSize != null) finished + done else done
+                    val size = wholeSize ?: total
+                    meter.update(overall, size, System.nanoTime() / 1_000_000)?.let { sample ->
+                        // The phone may have moved to mobile data since the download began.
+                        if (done < total || total <= 0) requireAllowedNetwork()
+                        sample.fraction?.let { value -> fractionState.update { it + (taskId to value) } }
+                        onProgress("Downloading$part: ${sample.describe()}")
+                    }
                 }
+                finished += target.length()
+                target
             }
-            finished += target.length()
-            target
         }
     }
 
@@ -361,7 +376,7 @@ class AppContainer(context: Context) {
             deleteDownloads(app.ref.key)
             error("That archive holds several different apps")
         }
-        handOver(app, Release(versionName = "file", marker = "file"), files, true, onProgress)
+        installLock.withLock { handOver(app, Release(versionName = "file", marker = "file"), files, true, onProgress) }
     }
 
     private fun unpack(source: File, folder: File): List<File> {
@@ -534,6 +549,7 @@ class AppContainer(context: Context) {
     }
 
     companion object {
+        private const val PARALLEL_DOWNLOADS = 3
         private const val MAX_UNPACKED_BYTES = 3L * 1024 * 1024 * 1024
         const val CHECK_ALL = "check-all"
         private const val CONFIRM_TIMEOUT_MS = 5 * 60 * 1000L

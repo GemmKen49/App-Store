@@ -80,7 +80,7 @@ Pictures/OmniStore. Direct links have no changelog, description or previews.
 
 ## My apps and settings
 
-- **Update all** queues every available update. Android still confirms each one.
+- **Update all** queues every available update. Up to three download at once, and Android's confirmation prompts come one at a time while other downloads carry on.
 - **Nightly check on Wi-Fi only** (Settings) waits for an unmetered connection, retrying hourly. "Check now" ignores it and skips apps switched off on their own page.
 - **Wi-Fi only** applies to app downloads. A paused install is retried hourly or when you open
   OmniStore.
@@ -91,7 +91,7 @@ Pictures/OmniStore. Direct links have no changelog, description or previews.
 
 ## Installing files
 
-OmniStore also appears in "Open with" and "Share" for APK and ZIP files, so it can be the only
+OmniStore also appears in "Open with" and "Share" for APK and ZIP files. Only a small pop-up shows over the app that sent the file, not the full app. It can be the only
 app with the "install unknown apps" permission. A ZIP may hold one APK, a base APK with its
 splits (APKS or XAPK style), or several builds, from which the best match for your phone is
 chosen. Android's normal installer still asks for confirmation. Game data (OBB) inside XAPK

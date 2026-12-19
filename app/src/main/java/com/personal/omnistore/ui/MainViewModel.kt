@@ -91,15 +91,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Installs an APK or ZIP that another app opened or shared with OmniStore. */
-    fun installFile(uri: Uri) {
-        val id = "file:${uri.hashCode()}"
-        task(id, "Installing file") {
-            container.report("Preparing the install")
-            container.installLocal(uri) { container.setBusy(id, it) }
-        }
-    }
-
     /** A link shared to OmniStore as text. */
     fun openSharedLink(text: String) {
         val url = Regex("https://\\S+").find(text)?.value
