@@ -145,7 +145,7 @@ private fun InstallPermission() {
         allowed = context.packageManager.canRequestPackageInstalls()
     }
     Heading("Install permission")
-    Text(if (allowed) "OmniStore may install apps." else "Android needs your permission before OmniStore can install apps.")
+    Text(if (allowed) "Apps may install apps." else "Android needs your permission before this app can install apps.")
     if (!allowed) {
         Button(onClick = {
             context.startActivity(
@@ -211,7 +211,7 @@ private fun NightlyCheck(viewModel: MainViewModel) {
         }) { Text("Turn on notifications") }
     }
     if (!unrestricted) {
-        Text("For a reliable 1:00 check and long downloads, let OmniStore ignore battery optimisation.")
+        Text("For a reliable 1:00 check and long downloads, let this app ignore battery optimisation.")
         Button(onClick = { open(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, packageUri)) }) {
             Text("Allow background activity")
         }
@@ -326,7 +326,7 @@ private fun GitHubAccount(viewModel: MainViewModel) {
             Text("Sign in with GitHub")
         }
         Text("Option 2: create a token with no boxes ticked and paste it.")
-        TextButton(onClick = { open("https://github.com/settings/tokens/new?description=OmniStore") }) {
+        TextButton(onClick = { open("https://github.com/settings/tokens/new?description=Apps") }) {
             Text("Create token")
         }
         Field(token, { token = it }, "Token", secret = true)

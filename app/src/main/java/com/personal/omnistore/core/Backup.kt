@@ -27,7 +27,7 @@ object Backup {
     /** A backup file may have been edited or come from elsewhere, so every entry is checked. */
     fun read(text: String): BackupData {
         val root = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
-        require(root != null && root.long("omnistore") == VERSION.toLong()) { "That is not an OmniStore backup" }
+        require(root != null && root.long("omnistore") == VERSION.toLong()) { "That is not a backup from this app" }
         var skipped = 0
         fun <T> entries(name: String, convert: (JsonObject) -> T?): List<T> =
             root.array(name)?.mapNotNull { element ->

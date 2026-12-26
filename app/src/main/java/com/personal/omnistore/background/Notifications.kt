@@ -39,7 +39,7 @@ class Notifications(private val context: Context) {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
 
-    fun progress(text: String): Notification = builder(PROGRESS, "OmniStore", text)
+    fun progress(text: String): Notification = builder(PROGRESS, "Apps", text)
         .setOngoing(true)
         .setOnlyAlertOnce(true)
         .setContentIntent(openApps())
@@ -100,7 +100,7 @@ class Notifications(private val context: Context) {
     fun installResult(key: String, text: String) = manager.notify(
         key,
         RESULT_ID,
-        builder(ACTION, "OmniStore", text).setContentIntent(openApps()).setAutoCancel(true).build(),
+        builder(ACTION, "Apps", text).setContentIntent(openApps()).setAutoCancel(true).build(),
     )
 
     companion object {

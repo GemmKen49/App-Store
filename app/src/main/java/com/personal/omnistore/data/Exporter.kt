@@ -14,14 +14,14 @@ class Exporter(private val context: Context) {
     /** Returns a description of where the file went. */
     fun toDownloads(file: File, name: String): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, file, name, APK_TYPE, "Download/OmniStore")
+            insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, file, name, APK_TYPE, "Download/AppManager")
         } else {
             copyToAppFolder(file, name, Environment.DIRECTORY_DOWNLOADS)
         }
 
     fun toPictures(file: File, name: String, mimeType: String): String =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, file, name, mimeType, "Pictures/OmniStore")
+            insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, file, name, mimeType, "Pictures/AppManager")
         } else {
             copyToAppFolder(file, name, Environment.DIRECTORY_PICTURES)
         }

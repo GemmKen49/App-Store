@@ -250,7 +250,7 @@ class AppContainer(context: Context) {
                 exporter.toDownloads(file, "${name.take(120)}.apk")
             }
             folder.deleteRecursively()
-            val text = if (saved.size == 1) "Saved to ${saved.first()}" else "Saved ${saved.size} APK parts to Download/OmniStore"
+            val text = if (saved.size == 1) "Saved to ${saved.first()}" else "Saved ${saved.size} APK parts to Download/AppManager"
             report(text)
             notifications.installResult(taskId, text)
         }

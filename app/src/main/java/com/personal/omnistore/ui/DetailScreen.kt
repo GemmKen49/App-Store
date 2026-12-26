@@ -535,7 +535,7 @@ private fun OptionsDialog(
             text = {
                 Text(
                     "Android will not install ${option.version.ifBlank { option.label }} over the newer version " +
-                        "that is installed. OmniStore can uninstall ${app.title} now (Android asks you to confirm) " +
+                        "that is installed. This app can uninstall ${app.title} now (Android asks you to confirm) " +
                         "and then install it. This permanently deletes the app's data and settings, so back up " +
                         "anything you need first. The download starts after the uninstall. If this version is " +
                         "actually newer, cancel and use Update instead.",
@@ -558,7 +558,7 @@ private fun OptionsDialog(
             Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                 Text(
                     when {
-                        !install -> "Saves the APK to Download/OmniStore without installing."
+                        !install -> "Saves the APK to Download/AppManager without installing."
                         installed -> "Choosing an older version uninstalls the app first, which deletes its data. You confirm each step."
                         else -> "Choose a version to install."
                     },

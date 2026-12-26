@@ -1,4 +1,4 @@
-# OmniStore
+# Apps (OmniStore project)
 
 Personal Android app store: Google Play (through gplayapi, as used by Aurora Store) plus
 GitHub releases, F-Droid, IzzyOnDroid, custom F-Droid repositories and plain APK links.
@@ -68,7 +68,7 @@ reinstall, check for update, ignore this version, link an installed app and remo
 "Include in the nightly check" skips an app at night; "Check for updates" still includes it.
 GitHub previews are the pictures found in the project's README; very long READMEs are shortened.
 In the picture viewer: tap hides the controls, pinch or double tap zooms, "Download" saves to
-Pictures/OmniStore. Direct links have no changelog, description or previews.
+Pictures/AppManager. Direct links have no changelog, description or previews.
 
 - **Links:** paste one into Search to open its page. GitHub and web links offer a file name filter.
 - **Version history and manual download:** versions are grouped by series (1.2 holds 1.2.3, 1.2.2, ...); tap a version to see its files. Sources: F-Droid repositories (up to ten versions), GitHub releases, and APKs listed
@@ -131,3 +131,20 @@ If the in-app page is blocked, an AAS token can be made on a computer with
 
 No silent or automatic installs, OBB expansion files, `.apks`/`.xapk` bundles or private GitHub
 repositories.
+
+## Name and package
+
+The app is called **Apps** and its package name is `com.avesdrop.manager`. The source code keeps the
+internal namespace `com.personal.omnistore`, and the ZIP and workflow keep the name `OmniStore`, so
+uploading works as before. Because the package name changed, Android treats this as a new app: the
+old OmniStore stays installed next to it. Use Settings → Back up in the old one and Restore in the
+new one, then uninstall the old one.
+
+## F-Droid speed
+
+The repository index is saved on the phone. Searching answers from that copy at once; when it is
+older than six hours it is refreshed in the background (at most every 15 minutes), so only the very
+first load waits for a download. Long texts (descriptions, changelogs, pictures, permissions) are kept
+in a separate file that is read only when an app page opens. A check started by hand on one app
+looks at the newest index first. After this update the index is downloaded once more to build the
+new files.

@@ -19,7 +19,10 @@ import com.personal.omnistore.core.SourceType
 import com.personal.omnistore.core.TextFormat
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -31,17 +34,53 @@ class FdroidSource(
     private val abis: List<String>,
     private val sdk: Int,
 ) : AppSource {
+    /** The apps keep only what searching and update checks need; the long texts live in a second file. */
     private data class Cache(val timestamp: Long, val syncedAt: Long, val apps: List<FdroidApp>)
 
+    private data class Extra(
+        val description: String = "",
+        val whatsNew: String = "",
+        val author: String = "",
+        val iconPath: String = "",
+        val screenshotPaths: List<String> = emptyList(),
+        val permissions: List<String> = emptyList(),
+    )
+
     private val memory = ConcurrentHashMap<String, Cache>()
+    private val extras = ConcurrentHashMap<String, Map<String, Extra>>()
+    private val refreshing = ConcurrentHashMap.newKeySet<String>()
+    private val lastRefresh = ConcurrentHashMap<String, Long>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val gson = Gson()
 
     // The suffix changes whenever the saved fields change, so old caches are rebuilt.
     private fun cacheFile(url: String): File {
         val name = Hashes.sha256(url.toByteArray())
-        listOf("$name.json", "$name.v2.json").forEach { File(directory, it).delete() }
-        return File(directory, "$name.v3.json")
+        listOf("$name.json", "$name.v2.json", "$name.v3.json").forEach { File(directory, it).delete() }
+        return File(directory, "$name.v4.json")
+    }
+
+    private fun extraFile(url: String) = File(directory, Hashes.sha256(url.toByteArray()) + ".v4.extra.json")
+
+    private fun lightweight(app: FdroidApp) = app.copy(
+        description = "", whatsNew = "", author = "", iconPath = "", screenshotPaths = emptyList(), permissions = emptyList(),
+    )
+
+    private fun extra(app: FdroidApp) = Extra(
+        app.description, app.whatsNew, app.author, app.iconPath, app.screenshotPaths, app.permissions,
+    )
+
+    /** The long texts of one app, read from disk only when its page is opened. */
+    private suspend fun extraOf(url: String, packageName: String): Extra? {
+        val loaded = extras[url] ?: withContext(Dispatchers.IO) {
+            runCatching {
+                extraFile(url).reader().use {
+                    gson.fromJson<Map<String, Extra>>(it, object : TypeToken<Map<String, Extra>>() {}.type)
+                }
+            }.getOrNull()
+        }?.also { extras[url] = it }
+        return loaded?.get(packageName)
     }
 
     private fun readCache(url: String): Cache? = memory[url] ?: runCatching {
@@ -50,7 +89,9 @@ class FdroidSource(
 
     fun forget(url: String) {
         memory.remove(url)
+        extras.remove(url)
         cacheFile(url).delete()
+        extraFile(url).delete()
     }
 
     /** Downloads the repository index, verifying its signature and checksum. */
@@ -89,7 +130,10 @@ class FdroidSource(
                 index = file
                 http.download("$url/${entry.indexPath.trimStart('/')}", file, entry.sha256)
                 val apps = file.bufferedReader().use { FdroidIndexParser.parse(it, abis, sdk) }
-                Cache(entry.timestamp, System.currentTimeMillis(), apps)
+                val details = apps.associate { it.packageName to extra(it) }
+                extraFile(url).writer().use { gson.toJson(details, it) }
+                extras[url] = details
+                Cache(entry.timestamp, System.currentTimeMillis(), apps.map(::lightweight))
             }
             // Trust on first use for repositories added without a fingerprint.
             if (pinned.isEmpty()) repos.put(repo.copy(fingerprint = signed.fingerprint))
@@ -102,13 +146,27 @@ class FdroidSource(
         }
     }
 
-    private suspend fun apps(url: String): List<FdroidApp> = mutex.withLock {
-        val cached = withContext(Dispatchers.IO) { readCache(url) }
-        if (cached != null && System.currentTimeMillis() - cached.syncedAt < MAX_AGE_MS) {
-            cached.apps
-        } else {
-            download(url).apps
+    /**
+     * Answers from the saved index at once. When it is older than six hours it is refreshed in the
+     * background, so searching never waits for a download. Only the very first load has to wait.
+     */
+    private suspend fun apps(url: String): List<FdroidApp> {
+        val cached = memory[url] ?: withContext(Dispatchers.IO) { readCache(url) }
+            ?: return mutex.withLock { (memory[url] ?: download(url)).apps }
+        val now = System.currentTimeMillis()
+        if (now - cached.syncedAt >= MAX_AGE_MS && now - (lastRefresh[url] ?: 0L) >= RETRY_MS && refreshing.add(url)) {
+            lastRefresh[url] = now
+            scope.launch {
+                try {
+                    mutex.withLock { download(url) }
+                } catch (_: Exception) {
+                    // The saved index keeps working; the next search tries again later.
+                } finally {
+                    refreshing.remove(url)
+                }
+            }
         }
+        return cached.apps
     }
 
     override suspend fun search(query: String): List<SearchResult> {
@@ -152,7 +210,16 @@ class FdroidSource(
     }
 
     override suspend fun details(ref: AppRef): AppDetails {
-        val (url, app) = find(ref)
+        val (url, light) = find(ref)
+        val more = extraOf(url, light.packageName)
+        val app = if (more == null) light else light.copy(
+            description = more.description,
+            whatsNew = more.whatsNew,
+            author = more.author,
+            iconPath = more.iconPath,
+            screenshotPaths = more.screenshotPaths,
+            permissions = more.permissions,
+        )
         fun address(path: String) = "$url/${path.trimStart('/')}"
         return AppDetails(
             title = app.name,
@@ -224,5 +291,6 @@ class FdroidSource(
 
     private companion object {
         const val MAX_AGE_MS = 6 * 60 * 60 * 1000L
+        const val RETRY_MS = 15 * 60 * 1000L
     }
 }

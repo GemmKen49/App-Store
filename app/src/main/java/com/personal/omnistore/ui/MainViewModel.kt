@@ -95,7 +95,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openSharedLink(text: String) {
         val url = Regex("https://\\S+").find(text)?.value
         if (url == null || Links.classify(url) == null || !openLink(url, "")) {
-            container.report("OmniStore can't open that link")
+            container.report("Can't open that link")
         }
     }
 
@@ -455,6 +455,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun check(app: TrackedApp) = task(app.ref.key, CHECKING) {
+        // A check started by hand looks at the repository's newest index, not the saved copy.
+        if (app.ref.source == SourceType.FDROID) app.ref.repoUrl?.let { container.fdroid.sync(it) }
         container.check(app.ref)
         val updated = container.tracked.find(app.ref.key) ?: return@task
         container.report("${updated.title}: ${status(updated).label}")
